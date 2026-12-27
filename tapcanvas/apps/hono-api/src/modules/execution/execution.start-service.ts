@@ -47,9 +47,11 @@ import {
 	listMuseModels,
 	matchesMuseRuntimeModelIdentity,
 } from "../muse-pool/muse-models.service";
+import { isCapabilityEnabled } from "../billing/capability-switches";
 
 export type WorkflowStartFailureCode =
 	| "workflow_flow_invalid"
+	| "workflow_disabled"
 	| "workflow_output_required"
 	| "workflow_node_prompt_not_ready"
 	| "workflow_node_kind_missing"
@@ -633,6 +635,9 @@ export async function startWorkflowExecution(
 	env: WorkerEnv,
 	input: StartWorkflowExecutionInput,
 ): Promise<StartWorkflowExecutionResult> {
+	if (!isCapabilityEnabled(env, "workflow")) {
+		throw new WorkflowStartError("当前未开放工作流能力", "workflow_disabled", 503);
+	}
 	if (!env.EXECUTION_DO || !env.WORKFLOW_NODE_QUEUE) {
 		throw new WorkflowStartError(
 			"Workflow execution runtime bindings are unavailable",

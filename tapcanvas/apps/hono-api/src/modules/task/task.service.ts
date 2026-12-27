@@ -21,6 +21,7 @@ import {
 } from "./task.schemas";
 import { buildTaskProgressSnapshot, emitTaskProgress } from "./task.progress";
 import { hostTaskAssetsInWorker } from "../asset/asset.hosting";
+import { isMuseMediaProxyUrl, museProxyThumbnailUrl, resolveMusePoolClientMediaUrl } from "../asset/muse-media-proxy";
 import { resolvePublicAssetBaseUrl } from "../asset/asset.publicBase";
 import {
 	ModelCatalogImageOptionsSchema,
@@ -53,6 +54,7 @@ import {
 	settleTeamCreditsOnSuccess,
 } from "../team/team.service";
 import { resolveTeamCreditsCostForTask } from "../billing/billing.service";
+import { assertCapabilityEnabled, capabilityForTaskKind, isCapabilityBillingEnabled } from "../billing/capability-switches";
 import { setTraceStage } from "../../trace";
 import { upsertVendorTaskRefWithWarn } from "./task.stored-task-utils";
 import {
@@ -137,9 +139,26 @@ async function readStoredGenerationAssetContext(
 function isHostedTaskAssetUrl(c: AppContext, url: string): boolean {
 	const trimmed = url.trim();
 	if (!trimmed) return false;
+	if (isMuseMediaProxyUrl(c, trimmed)) return true;
 	const publicBase = resolvePublicAssetBaseUrl(c).trim().replace(/\/+$/, "");
 	if (publicBase) return trimmed.startsWith(`${publicBase}/`);
 	return /^\/?gen\//.test(trimmed);
+}
+
+function resolveMuseTaskMediaUrl(c: AppContext, relay: MusePoolRelay, url: string): string {
+	return resolveMusePoolClientMediaUrl(c, resolveMusePoolMediaUrl(relay, url));
+}
+
+function attachMuseVideoProxyThumbnail(
+	c: AppContext,
+	assets: Array<ReturnType<typeof TaskAssetSchema.parse>>,
+): Array<ReturnType<typeof TaskAssetSchema.parse>> {
+	return assets.map(asset => {
+		if (asset.type !== "video" || asset.thumbnailUrl) return asset;
+		if (!isMuseMediaProxyUrl(c, asset.url)) return asset;
+		const thumbnailUrl = museProxyThumbnailUrl(asset.url);
+		return thumbnailUrl ? TaskAssetSchema.parse({ ...asset, thumbnailUrl }) : asset;
+	});
 }
 
 export async function hostTaskAssetsSynchronously(options: {
@@ -1790,6 +1809,9 @@ async function runTaskViaMusePool(
 			code: "remove_bg_unsupported",
 		});
 	}
+	const capability = capabilityForTaskKind(req.kind);
+	if (capability) assertCapabilityEnabled(c.env, capability);
+	const capabilityBillingEnabled = !capability || isCapabilityBillingEnabled(c.env, capability);
 
 	const startedAtMs = Date.now();
 	const matchedModel = await resolveExecutableMuseTaskModel(c, req);
@@ -1860,22 +1882,26 @@ async function runTaskViaMusePool(
 		const urls = [...collectTaskReferenceImageUrls(requestExtras), ...collectTaskAssetInputImageUrls(requestExtras)];
 		req = { ...req, extras: await prepareVideoReferenceTransport({ c, urls, extras: requestExtras }) };
 	}
-	const required = await resolveTeamCreditsCostForTask(c, {
-		taskKind: req.kind,
-		modelKey: model,
-		...(billingSpecKey ? { specKey: billingSpecKey } : {}),
-		...(isImageTask ? { referenceImageCount: imageReferenceTransport.length } : {}),
-		...(isSeedance2VideoReference
-			? { outputDurationSeconds, referenceVideoDurationSeconds }
-			: {}),
-	});
-	const reservation = await requireSufficientTeamCredits(c, userId, {
-		required,
-		taskKind: req.kind,
-		vendor: MUSE_POOL_VENDOR,
-		modelKey: model,
-		...(billingSpecKey ? { specKey: billingSpecKey } : {}),
-	});
+	let required = 0;
+	let reservation: TeamCreditsReservation = null;
+	if (capabilityBillingEnabled) {
+		required = await resolveTeamCreditsCostForTask(c, {
+			taskKind: req.kind,
+			modelKey: model,
+			...(billingSpecKey ? { specKey: billingSpecKey } : {}),
+			...(isImageTask ? { referenceImageCount: imageReferenceTransport.length } : {}),
+			...(isSeedance2VideoReference
+				? { outputDurationSeconds, referenceVideoDurationSeconds }
+				: {}),
+		});
+		reservation = await requireSufficientTeamCredits(c, userId, {
+			required,
+			taskKind: req.kind,
+			vendor: MUSE_POOL_VENDOR,
+			modelKey: model,
+			...(billingSpecKey ? { specKey: billingSpecKey } : {}),
+		});
+	}
 
 	// Settle or release a reservation immediately for synchronously completed tasks.
 	// The credit finalizer is designed for async (pending) tasks and cannot reliably
@@ -2074,7 +2100,7 @@ async function runTaskViaMusePool(
 					}).catch(() => {});
 					throw callErr;
 				}
-				const assets = extractMuseImageAssets(data, (url) => resolveMusePoolMediaUrl(relay, url));
+				const assets = extractMuseImageAssets(data, (url) => resolveMuseTaskMediaUrl(c, relay, url));
 				const useAsyncImageRelay = isMuseImageAsyncRelayEnabled(c) && Boolean(forcedTaskId);
 				const upstreamImageTaskId =
 					(typeof data?.id === "string" && data.id.trim()) ||
@@ -2375,7 +2401,7 @@ async function runTaskViaMusePool(
 			},
 			{ provider: MUSE_POOL_VENDOR, requestPayload: body },
 		);
-		const assets = extractMuseVideoAssets(data, (url) => resolveMusePoolMediaUrl(relay, url));
+		const assets = attachMuseVideoProxyThumbnail(c, extractMuseVideoAssets(data, (url) => resolveMuseTaskMediaUrl(c, relay, url)));
 		const upstreamTaskId =
 			(typeof data?.id === "string" && data.id.trim()) ||
 			(typeof data?.task_id === "string" && data.task_id.trim()) ||
@@ -2477,7 +2503,7 @@ export async function fetchMuseImageTaskResult(
 		{ provider: vendorRaw },
 		typeof input?.timeoutMs === "number" ? { timeoutMs: input.timeoutMs } : undefined,
 	);
-	const assets = extractMuseImageAssets(data, (url) => resolveMusePoolMediaUrl(relay, url));
+	const assets = extractMuseImageAssets(data, (url) => resolveMuseTaskMediaUrl(c, relay, url));
 	const parsedResult = TaskResultSchema.parse({
 		id: taskId.trim(),
 		kind: (input?.taskKind as TaskRequestDto["kind"]) || "text_to_image",
@@ -2570,7 +2596,7 @@ export async function fetchMuseTaskResult(
 		{ provider: vendorRaw },
 		typeof input?.timeoutMs === "number" ? { timeoutMs: input.timeoutMs } : undefined,
 	);
-	const assets = extractMuseVideoAssets(data, (url) => resolveMusePoolMediaUrl(relay, url));
+	const assets = attachMuseVideoProxyThumbnail(c, extractMuseVideoAssets(data, (url) => resolveMuseTaskMediaUrl(c, relay, url)));
 	const parsedResult = attachGenerationAssetContextToTaskResult(
 		TaskResultSchema.parse({
 			id: taskId.trim(),

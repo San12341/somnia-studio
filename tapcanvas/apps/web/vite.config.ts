@@ -272,6 +272,16 @@ export default defineConfig(({ command, mode }) => {
             });
           },
         },
+        // 免对象存储时 Muse 生成媒体由 API 的 /assets/muse/* 同源代理号池媒体。
+        '/assets/muse': {
+          target: process.env.API_PROXY_TARGET || 'http://localhost:8788',
+          changeOrigin: false,
+          configure: (proxy) => {
+            proxy.on('proxyReq', (proxyReq) => {
+              proxyReq.removeHeader('accept-encoding');
+            });
+          },
+        },
       },
     },
     build: {

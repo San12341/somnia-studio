@@ -257,7 +257,11 @@ describe("Muse 号池视频提交", () => {
 		expect(init.method).toBe("GET");
 		expect(init.headers.Authorization).toBe("Bearer pool-secret");
 		expect(result.status).toBe("succeeded");
-		expect(result.assets).toEqual([{ type: "video", url: `${POOL_BASE}/v1/media/clip.mp4`, thumbnailUrl: null }]);
+		expect(result.assets).toEqual([{
+			type: "video",
+			url: "https://assets.example.com/assets/muse/clip.mp4",
+			thumbnailUrl: "https://assets.example.com/assets/muse/clip.mp4/thumbnail",
+		}]);
 	});
 
 	it("视频任务失败时如实返回 failed", async () => {
@@ -291,7 +295,7 @@ describe("Muse 号池图片与对话提交", () => {
 		expect(init.headers.Authorization).toBe("Bearer pool-secret");
 		expect(body).toMatchObject({ model: "muse-image", prompt: "一只猫", n: 1, response_format: "url", size: "1:1" });
 		expect(mockHostTaskAssets.mock.calls[0]![0].assets).toEqual([
-			{ type: "image", url: `${POOL_BASE}/v1/media/cat.png`, thumbnailUrl: null },
+			{ type: "image", url: "https://assets.example.com/assets/muse/cat.png", thumbnailUrl: null },
 		]);
 		expect(result.assets).toEqual([{ type: "image", url: "https://assets.example.com/cat.png", thumbnailUrl: null }]);
 	});
@@ -341,7 +345,7 @@ describe("Muse 号池图片与对话提交", () => {
 			taskKind: "text_to_image", skipAssetHosting: true,
 		});
 		expect(done.status).toBe("succeeded");
-		expect(done.assets).toEqual([{ type: "image", url: `${POOL_BASE}/v1/media/cat.png`, thumbnailUrl: null }]);
+		expect(done.assets).toEqual([{ type: "image", url: "https://assets.example.com/assets/muse/cat.png", thumbnailUrl: null }]);
 	});
 
 	it("号池重启导致生图任务 404 时保留 404 状态供上层失败结算", async () => {

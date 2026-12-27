@@ -3015,6 +3015,11 @@ function isUserChatTurnInterrupt(signal: AbortSignal | undefined): boolean {
 	return signal?.reason instanceof Error && signal.reason.message === CHAT_TURN_USER_INTERRUPT_REASON;
 }
 
+/** 停止对话退积分口径：系统失败/超时/空回复全退；用户主动停止已出首字不退、未出首字全退。 */
+export function shouldSettleChatTurn(input: Readonly<{ billable: boolean; userInterrupted: boolean; assistantContentStarted: boolean }>): boolean {
+	return input.billable || (input.userInterrupted && input.assistantContentStarted);
+}
+
 export async function handlePublicAgentsChatRoute(c: AppContext): Promise<Response> {
 	const userId = String(c.get("userId") || "").trim();
 	if (!userId) {
@@ -3168,6 +3173,7 @@ export async function handlePublicAgentsChatRoute(c: AppContext): Promise<Respon
 			let lifecycleOwnsCleanup = false;
 			let durableContinuationOwnsActivity = false;
 			let billableTurn = false;
+			let assistantContentStarted = false;
 			// The durable agent turn must outlive an SSE consumer. Once a browser
 			// closes its readable stream, forwarding later progress events is no
 			// longer possible, but that transport fact must not abort the agent,
@@ -3273,6 +3279,10 @@ export async function handlePublicAgentsChatRoute(c: AppContext): Promise<Respon
 					// 这里传的是在飞登记表的信号：仅显式中断时触发；普通新消息不会隐式顶替。
 					...(inflight ? { abortSignal: inflight.signal } : {}),
 					onStreamEvent: async (event) => {
+						if (!assistantContentStarted && event.event === "content") {
+							const delta = (event.data as { delta?: unknown } | undefined)?.delta;
+							if (typeof delta === "string" && delta.length > 0) assistantContentStarted = true;
+						}
 						const shouldProject = shouldForwardAgentsBridgeStreamEvent(event.event);
 						const publicEvent = shouldProject
 							? event.event as PublicChatReplayableEventName
@@ -3519,7 +3529,7 @@ export async function handlePublicAgentsChatRoute(c: AppContext): Promise<Respon
 				// 续跑，后续可加 agents-cli→hono 的 agent 生命周期心跳。
 				// 计费：产出有效回复才按模型单价结算；上游失败、超时、异常与判定失败全额解冻。
 				// 用户主动中断照常结算——模型已按其请求真实执行过。
-				if (billableTurn || isUserChatTurnInterrupt(inflight?.signal)) {
+				if (shouldSettleChatTurn({ billable: billableTurn, userInterrupted: isUserChatTurnInterrupt(inflight?.signal), assistantContentStarted })) {
 					await settleChatBilling(c, userId, billing);
 				} else {
 					await releaseChatBilling(c, userId, billing);

@@ -76,13 +76,6 @@ export async function resolveTeamCreditsCostForTask(c: AppContext, input: {
 	}
 
 	const explicitSpec = typeof input.specKey === "string" ? input.specKey.trim() : "";
-	const configuredCredits = await resolveConfiguredCredits(c, {
-		modelKey: normalizedModelKey,
-		...(explicitSpec ? { specKey: explicitSpec } : {}),
-	});
-	if (configuredCredits !== null) {
-		return scaleVideoCreditsByBillableDuration(configuredCredits, input);
-	}
 
 	const snapshot = await getMusePricingSnapshot(c.env);
 	const specCredits = explicitSpec

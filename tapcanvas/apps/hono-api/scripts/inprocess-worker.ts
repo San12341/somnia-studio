@@ -53,6 +53,7 @@ import {
   recordInprocessWorkerHealth,
   type InprocessWorkerHealthLane,
 } from "../src/modules/internal/inprocess-worker-health";
+import { createWorkerSettingsRefresher } from "../src/modules/commercial/settings-runtime";
 
 // Own undici dispatcher with no header/body timeout — long generation polls must not be
 // cut by undici (the AbortController deadlines in callJsonApi are the real limits). This
@@ -105,6 +106,8 @@ function recordWorkerHealth(lane: InprocessWorkerHealthLane): void {
 async function main(): Promise<void> {
   fs.rmSync(readyFilePath, { force: true });
   const env = await createNodeWorkerEnv();
+  const refreshRuntimeSettings = createWorkerSettingsRefresher(env);
+  await refreshRuntimeSettings();
 
   // Dedicated BullMQ connection (maxRetriesPerRequest MUST be null for BullMQ).
   const connection = new IORedis(redisUrl, { maxRetriesPerRequest: null });
@@ -167,6 +170,7 @@ async function main(): Promise<void> {
     finalizerQueueName,
     async (job) => {
       if (job.name !== "tick") throw new Error(`unknown finalizer job: ${job.name}`);
+      await refreshRuntimeSettings();
       const out = await runFinalizerTick(env);
       console.log("[inprocess-worker] finalizer tick", JSON.stringify(out).slice(0, 1000));
       assertInternalWorkerTickSucceeded("finalizer", out);
@@ -178,6 +182,7 @@ async function main(): Promise<void> {
     mediaRecoveryQueueName,
     async (job) => {
       if (job.name !== "tick") throw new Error(`unknown media recovery job: ${job.name}`);
+      await refreshRuntimeSettings();
       const out = await runMediaRecoveryTick(env);
       console.log("[inprocess-worker] media recovery tick", JSON.stringify(out).slice(0, 1000));
       assertInternalWorkerTickSucceeded("media recovery", out);
@@ -189,6 +194,7 @@ async function main(): Promise<void> {
     asyncContinuationSweepQueueName,
     async (job) => {
       if (job.name !== "tick") throw new Error(`unknown async continuation sweep job: ${job.name}`);
+      await refreshRuntimeSettings();
       const out = await runAsyncAgentContinuationSweepTick(env);
       console.log("[inprocess-worker] async continuation sweep tick", JSON.stringify(out).slice(0, 1000));
       assertInternalWorkerTickSucceeded("async continuation sweep", out);
@@ -199,6 +205,7 @@ async function main(): Promise<void> {
   const asyncAgentContinuationWorker = new Worker<AsyncAgentContinuationQueueJob>(
     QUEUE_NAMES.asyncAgentContinuation,
     async (job) => {
+      await refreshRuntimeSettings();
       const c = buildInternalContext(env);
       if (job.name !== "resume") throw new Error(`unknown async continuation job: ${job.name}`);
       const continuation = await claimQueuedAsyncAgentContinuation({
@@ -223,6 +230,7 @@ async function main(): Promise<void> {
       if (job.name !== "recover-settlement") {
         throw new Error(`unknown continuation settlement job: ${job.name}`);
       }
+      await refreshRuntimeSettings();
       const c = buildInternalContext(env);
       const outcome = await executeContinuationSettlementRecoveryCapsule({
         c,
@@ -250,6 +258,7 @@ async function main(): Promise<void> {
       if (job.name !== "enforce") {
         throw new Error(`unknown video production deadline job: ${job.name}`);
       }
+      await refreshRuntimeSettings();
       const outcome = await enforcePublicChatVideoProductionDeadline(
         buildInternalContext(env),
         job.data,

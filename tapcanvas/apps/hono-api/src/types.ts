@@ -22,9 +22,14 @@ export type WorkerEnv = Record<string, unknown> & {
 	CORS_ALLOWED_ORIGINS?: string;
 	MUSE2API_BASE_URL?: string;
 	MUSE2API_API_KEY?: string;
+	/** 号池管理面 Key（/admin/* 转发）；未配置时回退 MUSE2API_API_KEY。 */
+	MUSE2API_ADMIN_KEY?: string;
 	RESEND_API_KEY?: string;
 	RESEND_FROM?: string;
 	AUTH_PASSWORD_REGISTRATION_ENABLED?: string;
+	AUTH_PASSWORD_LOGIN_ENABLED?: string;
+	AUTH_EMAIL_LOGIN_ENABLED?: string;
+	AUTH_PASSWORD_RESET_ENABLED?: string;
 	// 新用户注册赠送积分；留空取默认值，设为 0 关闭赠送。
 	AUTH_REGISTER_WELCOME_CREDITS?: string;
 	// 本地开发回显：未配置邮件通道时把验证码打进日志（非生产环境随响应返回）。
@@ -88,6 +93,17 @@ export type WorkerEnv = Record<string, unknown> & {
 	VIDEO_AUTHORING_DRIVE_STALE_MS?: string;
 	AGENT_TRACE_CAPTURE_POLICY?: "structural" | "diagnostic" | "full";
 	TAP_CREDITS_PER_CNY?: string;
+	// 管理端计费组：能力启用与逐能力计费开关。
+	TAP_CHAT_ENABLED?: string;
+	TAP_IMAGE_ENABLED?: string;
+	TAP_VIDEO_ENABLED?: string;
+	TAP_VISION_ENABLED?: string;
+	TAP_WORKFLOW_ENABLED?: string;
+	TAP_CHAT_BILLING_ENABLED?: string;
+	TAP_IMAGE_BILLING_ENABLED?: string;
+	TAP_VIDEO_BILLING_ENABLED?: string;
+	TAP_VISION_BILLING_ENABLED?: string;
+	TAP_WORKFLOW_BILLING_ENABLED?: string;
 	// Optional: TapCanvas upstream config for agents bridge tools
 	TAPCANVAS_API_BASE_URL?: string;
 	// 内网回调地址（bridge 容器 → hono），compose 设 http://api:8788。MCP/A2A 出图工具回调优先用它。

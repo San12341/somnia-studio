@@ -68,6 +68,7 @@ import {
 	type LocalAssetStorageConfig,
 } from "./local-asset-storage";
 import { extractVideoPosterToLocalStorage } from "./asset.video-poster";
+import { getMusePoolNode } from "../muse-pool/muse-pool.service";
 import { isStalledBookUploadJob } from "./book-upload-job-state";
 import {
 	resolveBookMetadataAgentExecutionMode,
@@ -7945,6 +7946,93 @@ assetRouter.delete("/:id", authMiddleware, async (c) => {
 	return c.body(null, 204);
 });
 
+// 号池媒体同源代理：未配置对象存储时，前端直接用 /assets/muse/<name> 渲染图片/视频。
+// 只接受白名单文件名并固定转发到已配置的号池节点 /v1/media/*，不暴露 MUSE2API_API_KEY，
+// 支持 Range 拖动播放与 ?download=1 附件下载。
+assetRouter.on(["GET", "HEAD"], "/muse/*", async (c) => {
+	const pathname = new URL(c.req.url).pathname;
+	const prefix = "/assets/muse/";
+	if (!pathname.startsWith(prefix)) return c.json({ error: "not found" }, 404);
+	let decoded = "";
+	try {
+		decoded = decodeURIComponent(pathname.slice(prefix.length));
+	} catch {
+		return c.json({ error: "invalid media path" }, 400);
+	}
+	const segments = decoded.split("/");
+	const media = segments.length <= 2 && segments.every(Boolean)
+		? { name: segments[0]!, thumbnail: segments[1] === "thumbnail", suffix: segments[1] || "" }
+		: null;
+	const safeName = Boolean(media && /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/.test(media.name) && !media.name.includes(".."));
+	if (!media || !safeName || (media.suffix && !media.thumbnail)) {
+		return c.json({ error: "invalid media path" }, 400);
+	}
+	let node: ReturnType<typeof getMusePoolNode>;
+	try {
+		node = getMusePoolNode(c.env);
+	} catch {
+		return c.json({ error: "media proxy unavailable" }, 503);
+	}
+	const upstreamUrl = new URL(node.baseUrl.toString());
+	upstreamUrl.pathname = `${upstreamUrl.pathname.replace(/\/+$/, "")}/v1/media/${encodeURIComponent(media.name)}${media.thumbnail ? "/thumbnail" : ""}`;
+	upstreamUrl.search = "";
+	upstreamUrl.hash = "";
+	const upstreamHeaders: Record<string, string> = {
+		Accept: "*/*",
+		Authorization: `Bearer ${node.apiKey}`,
+	};
+	const range = c.req.header("range");
+	if (range) upstreamHeaders.Range = range;
+	let upstream: Response;
+	try {
+		upstream = await fetch(upstreamUrl, {
+			method: c.req.method === "HEAD" ? "HEAD" : "GET",
+			headers: upstreamHeaders,
+			redirect: "manual",
+		});
+	} catch {
+		return c.json({ error: "media upstream unavailable" }, 502);
+	}
+	if (upstream.status >= 300 && upstream.status < 400) {
+		await upstream.body?.cancel().catch(() => undefined);
+		return c.json({ error: "media upstream redirect rejected" }, 502);
+	}
+	if (upstream.status === 416) {
+		await upstream.body?.cancel().catch(() => undefined);
+		const headers = new Headers({ "Access-Control-Allow-Origin": "*" });
+		const contentRange = upstream.headers.get("content-range");
+		if (contentRange) headers.set("Content-Range", contentRange);
+		return new Response(null, { status: 416, headers });
+	}
+	if (upstream.status === 404) {
+		await upstream.body?.cancel().catch(() => undefined);
+		return c.json({ error: "media not found" }, 404);
+	}
+	if (!upstream.ok) {
+		await upstream.body?.cancel().catch(() => undefined);
+		return c.json({ error: "media upstream failed" }, 502);
+	}
+	const headers = new Headers({
+		"Content-Type": upstream.headers.get("content-type") || "application/octet-stream",
+		"Cache-Control": upstream.headers.get("cache-control") || "private, max-age=3600",
+		"Accept-Ranges": upstream.headers.get("accept-ranges") || "bytes",
+		"Access-Control-Allow-Origin": "*",
+		"Access-Control-Expose-Headers": "Content-Length,Content-Range,Accept-Ranges,Content-Disposition,Content-Type",
+	});
+	for (const key of ["content-length", "content-range", "etag", "last-modified"]) {
+		const value = upstream.headers.get(key);
+		if (value) headers.set(key, value);
+	}
+	const download = ["1", "true"].includes((c.req.query("download") || "").trim().toLowerCase());
+	if (download) headers.set("Content-Disposition", `attachment; filename="${media.name}"`);
+	const status = upstream.status === 206 ? 206 : 200;
+	if (c.req.method === "HEAD") {
+		await upstream.body?.cancel().catch(() => undefined);
+		return new Response(null, { status, headers });
+	}
+	return new Response(upstream.body, { status, headers });
+});
+
 // Public backend proxy for the Node-local asset backend. Generated keys are UUID-based,
 // immutable paths under assets/public; callers never receive filesystem paths.
 assetRouter.get("/local/*", async (c) => {
@@ -8762,6 +8850,7 @@ assetRouter.get("/published", async (c) => {
 
 			if (data.kind !== "publishRecord") return null;
 			if (data.publicationStatus === "unpublished") return null;
+			if (data.moderationHidden === true) return null;
 
 			const videoUrl =
 				typeof data.videoUrl === "string" ? data.videoUrl.trim() : "";
@@ -8888,6 +8977,15 @@ assetRouter.get("/published", async (c) => {
 
 // Homepage carousel: publicly readable, admin-configured slides
 assetRouter.get("/homepage-carousel", async (c) => {
+	const { publicShowcase } = await import("../commercial/showcase.service");
+	const showcase = (await publicShowcase(c, "hub-carousel").catch(() => ({ items: {} as Record<string, unknown> }))).items["hub-carousel"] as { assets?: Array<{ url: string; posterUrl: string | null; caption: string | null }>; projects?: Array<{ name: string; coverUrl: string | null; id: string }> } | undefined;
+	if (showcase) {
+		const slides = [
+			...(showcase.assets || []).filter(item => item.url).map(item => ({ imageUrl: item.posterUrl || item.url, title: item.caption, linkUrl: null })),
+			...(showcase.projects || []).filter(item => item.coverUrl).map(item => ({ imageUrl: item.coverUrl as string, title: item.name, linkUrl: `/canvas-hub` })),
+		];
+		return c.json({ slides });
+	}
 	const carouselRow = await getGlobalAssetByName("homepageCarousel");
 	if (!carouselRow) return c.json({ slides: [] });
 	let parsed: any = null;
@@ -8917,7 +9015,13 @@ assetRouter.get("/homepage-decoration", async (c) => {
 	} catch {
 		parsed = null;
 	}
-	return c.json(sanitizeHomepageDecoration(parsed));
+	const decoration = sanitizeHomepageDecoration(parsed);
+	const { publicShowcase } = await import("../commercial/showcase.service");
+	const login = (await publicShowcase(c, "login-video").catch(() => ({ items: {} as Record<string, unknown> }))).items["login-video"] as { assets?: Array<{ url: string; posterUrl: string | null; caption: string | null }> } | undefined;
+	if (login?.assets?.length) {
+		decoration.loginVideos = login.assets.filter(a => a.url).map(a => ({ url: a.url, posterUrl: a.posterUrl, caption: a.caption }));
+	}
+	return c.json(decoration);
 });
 
 function isBlockedProxyImageHost(hostname: string): boolean {

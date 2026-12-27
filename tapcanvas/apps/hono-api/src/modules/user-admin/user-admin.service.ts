@@ -212,6 +212,7 @@ export async function updateAdminUser(
 	},
 ): Promise<AdminUserDto> {
 	requireAdmin(c);
+	if (Object.prototype.hasOwnProperty.call(input, "role")) throw new AppError("不允许修改管理员资格", { status: 403, code: "admin_role_immutable" });
 	await ensureUserAdminSchema(c);
 	await ensureTeamSchema(c.env.DB);
 

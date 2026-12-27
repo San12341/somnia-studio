@@ -103,6 +103,8 @@ function toPgSql(rawSql: string): string {
 
 function normalizeBigIntValue(value: unknown): unknown {
 	if (typeof value === "bigint") return Number(value);
+	if (value instanceof Date) return value.toISOString();
+	if (Buffer.isBuffer(value)) return value;
 	if (Array.isArray(value)) return value.map((item) => normalizeBigIntValue(item));
 	if (value && typeof value === "object") {
 		if ("toNumber" in value && typeof value.toNumber === "function") {

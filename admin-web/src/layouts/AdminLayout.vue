@@ -6,14 +6,20 @@ import {
   Coin,
   Cpu,
   DataAnalysis,
+  Document,
   Expand,
   Fold,
   FolderOpened,
+  Goods,
+  Key,
   List,
+  Money,
   Present,
-  ShoppingBag,
+  Setting,
   SwitchButton,
+  Tickets,
   User,
+  Wallet,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 
@@ -24,30 +30,44 @@ const collapsed = ref(false)
 
 const navGroups = [
   {
-    label: '概览',
-    items: [{ path: '/dashboard', title: '运营总览', icon: DataAnalysis }],
+    label: '经营与交易',
+    items: [
+      { path: '/overview', title: '经营总览', icon: DataAnalysis },
+      { path: '/products', title: '商品与权益', icon: Goods },
+      { path: '/billing', title: '订单与退款', icon: Tickets },
+      { path: '/reconciliation', title: '对账与差异', icon: Money },
+      { path: '/ledger', title: '积分总账', icon: Wallet },
+    ],
   },
   {
-    label: '号池与模型',
+    label: '用户与增长',
     items: [
-      { path: '/muse-pool', title: 'Muse 号池', icon: Cpu },
-      { path: '/queue', title: '队列与任务', icon: List },
+      { path: '/users', title: '用户与团队', icon: User },
+      { path: '/growth', title: '会员与奖励', icon: Present },
+    ],
+  },
+  {
+    label: '内容与运营',
+    items: [
+      { path: '/showcase', title: '门面与模板', icon: FolderOpened },
+      { path: '/moderation', title: '作品审核', icon: Document },
+      { path: '/announcements', title: '公告与站内通知', icon: Bell },
+    ],
+  },
+  {
+    label: '算力与模型',
+    items: [
       { path: '/models', title: '模型与定价', icon: Coin },
+      { path: '/pool-health', title: '号池与告警', icon: Cpu },
+      { path: '/service-access', title: '服务接入 / Key 管理', icon: Key },
+      { path: '/queue', title: '任务排查', icon: List },
     ],
   },
   {
-    label: '用户与商业',
+    label: '系统',
     items: [
-      { path: '/users', title: '用户与积分', icon: User },
-      { path: '/commerce', title: '套餐与团队', icon: ShoppingBag },
-      { path: '/growth', title: '签到与裂变', icon: Present },
-    ],
-  },
-  {
-    label: '平台治理',
-    items: [
-      { path: '/content', title: '内容与能力', icon: FolderOpened },
-      { path: '/system', title: '通知与会话', icon: Bell },
+      { path: '/settings', title: '系统设置与渠道配置', icon: Setting },
+      { path: '/audit', title: '会话与操作日志', icon: Document },
     ],
   },
 ]

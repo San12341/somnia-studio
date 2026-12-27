@@ -1,5 +1,7 @@
 # Somnia Studio（织梦工坊）
 
+> **第一次上手？** 先读 [上手手册（docs/QUICKSTART.md）](docs/QUICKSTART.md)：环境准备、端口一览、默认管理员 `admin / 123456` 与改密、管理端零代码填 Key（Resend/SMTP、Muse 号池、ZPAY）、建库迁移启动与常见报错排查。
+
 AI 无限画布、对话、生图与生视频创作中转平台。本仓库为当前 Git 版本目录，采用 worktree 并发开发模式。
 
 ## 目录
@@ -8,11 +10,24 @@ AI 无限画布、对话、生图与生视频创作中转平台。本仓库为�
 | --- | --- |
 | `tapcanvas/` | 无限画布用户端（`apps/web`，React + TS + Vite）、主后端（`apps/hono-api`，Hono + Prisma + PostgreSQL，直连 Muse 号池）、Agents Bridge（`apps/agents-cli`）、媒体 Worker 与 3D 导演台 |
 | `admin-web/` | 独立管理端（Vue 3 + TS + Element Plus） |
-| `muse2api/` | 基于无头浏览器 CDP 的 Muse 号池反代，提供 OpenAI 兼容接口与管理台 |
+| `muse2api/` | 基于无头浏览器 CDP 的 Muse 号池反代（headless 形态），提供 OpenAI 兼容接口；管理面由管理端经 header 管理 Key 转发 |
 | `docs/` | 项目级文档（安全审计与清理报告等） |
 | `start.sh` / `status.sh` / `stop.sh` | 本地一键启动、状态查看、停止 |
 
-## 本地运行
+## Docker 部署（统一栈）
+
+仓库根目录提供统一 `docker-compose.yml`，一次启动 PostgreSQL(pgvector)、Redis、muse2api 号池、Agents Bridge(+HAProxy)、hono-api、后台 Workers、media-worker、用户端与管理端：
+
+```bash
+scripts/docker-deploy.sh init         # 生成/检查 .env：占位或缺失密钥自动替换为随机值（权限 600）
+scripts/docker-deploy.sh up           # 构建并后台启动
+scripts/docker-deploy.sh ps          # 查看服务状态
+scripts/docker-deploy.sh down        # 停止（保留数据卷）
+```
+
+访问地址：用户端 `http://localhost:5175`、管理端 `http://localhost:5176`、hono-api `http://localhost:8788`；号池管理面在管理端「服务接入 / Key 管理」与「号池与告警」。详细配置、健康检查、数据卷与待确认项见 [Docker 部署说明](docs/docker-deploy.md)。
+
+## 本地运行（非 Docker）
 
 ```bash
 ./start.sh    # 启动 PostgreSQL、Redis、Muse 号池、Bridge、Hono、Worker 和两个前端
@@ -20,35 +35,33 @@ AI 无限画布、对话、生图与生视频创作中转平台。本仓库为�
 ./stop.sh     # 停止全部服务
 ```
 
-启动前在 `admin-web/` 执行 `pnpm install --frozen-lockfile`。在本地 `tapcanvas/apps/hono-api/.env` 中配置 `MUSE2API_BASE_URL` 和 `MUSE2API_API_KEY`，密钥使用 Muse 服务端 `MUSE2API_KEY` 的配置值。管理端默认通过 Vite 的同源 `/api` 代理访问 Hono。管理端直连 Hono 时，用 `CORS_ALLOWED_ORIGINS` 列出实际启用的管理端来源。
+启动前在 `admin-web/` 执行 `pnpm install --frozen-lockfile`。在本地 `tapcanvas/apps/hono-api/.env` 中配置 `MUSE2API_BASE_URL` 和 `MUSE2API_API_KEY`，密钥使用 Muse 服务端 `MUSE2API_KEY` 的配置值；管理面另配 `MUSE2API_ADMIN_KEY`（见下文「muse2api 双 Key 管理面」）。管理端默认通过 Vite 的同源 `/api` 代理访问 Hono。管理端直连 Hono 时，用 `CORS_ALLOWED_ORIGINS` 列出实际启用的管理端来源。
 
-用户端为 `http://localhost:5175`，独立管理端为 `http://localhost:5176`。muse2api 管理台为 `http://127.0.0.1:18610/admin`，需用管理员密码登录（见下文「muse2api 管理台登录」）。hono-api 的对话、生图、生视频与模型目录均直连号池，模型启停与积分定价在管理端「模型与定价」中维护。
+用户端为 `http://localhost:5175`，独立管理端为 `http://localhost:5176`。hono-api 的对话、生图、生视频与模型目录均直连号池，模型启停与积分定价在管理端「模型与定价」中维护，号池账号与接入 Key 在管理端「号池与告警」「服务接入 / Key 管理」中维护。
+管理端「Muse 号池」已适配 HadesDev99/muse2api 纯协议节点（CESH-54）：状态标签按节点 `transport` 显示 `Noise 纯协议` 或 `CDP 浏览器`，账号表兼容熔断列与扩展额度字段；引擎改造保留在独立目录分支 `feat/somnia-hades-upgrade`，当前默认生产 `muse2api/` 未替换。
 
-未配置云端对象存储（`OBJECT_STORAGE_PROVIDER`）时，hono-api 在 Node 运行时把上传文件与生成结果写入本地 `tapcanvas/assets/public/`，由 `GET /assets/local/*` 提供访问；`LOCAL_ASSET_PUBLIC_BASE_URL` 指定写进资产记录的访问前缀。用户端开发代理与 nginx 都把 `/assets/local` 同源反代到 API。画布上传音视频与大图走的直传接口（`/assets/upload/presign`、`/commit`）仍要求对象存储。
+未配置云端对象存储（`OBJECT_STORAGE_PROVIDER`）时，hono-api 在 Node 运行时把上传文件写入本地 `tapcanvas/assets/public/`，由 `GET /assets/local/*` 提供访问；`LOCAL_ASSET_PUBLIC_BASE_URL` 指定写进资产记录的访问前缀。Muse 生图、生视频结果不再尝试上传对象存储，直接由 hono-api 的同源流式代理 `GET /assets/muse/*` 转发号池媒体（支持 Range 拖动播放视频与 `?download=1` 附件下载，绝不向前端暴露 `MUSE2API_API_KEY`）；用户端开发代理与 nginx 都把 `/assets/local`、`/assets/muse` 同源反代到 API。媒体链接有时效，用户端生成结果卡片提供一键下载并提示尽快保存。画布上传音视频与大图走的直传接口（`/assets/upload/presign`、`/commit`）仍要求对象存储。
 
 Agents Bridge 自身的兜底模型网关由 `AGENTS_API_BASE_URL` / `AGENTS_API_KEY` 指定，本地同样指向 Muse 号池（`http://127.0.0.1:18610/v1`，密钥与 `MUSE2API_API_KEY` 相同）；正常对话时 hono-api 每轮都会下发用户级的网关地址与短期凭据，不走这组兜底值。
 
 ### 部署形态与环境变量模板
 
-仓库走宿主机脚本部署：本地用根目录的 `start.sh` / `status.sh` / `stop.sh`。仓库里不再包含 Docker Compose、Dockerfile 与 `docker/` 配置（`muse2api/` 自带的除外），`tapcanvas/` 下的 `pnpm dev`、`compose:*`、`deploy` 脚本已随之移除（CESH-30）。
+仓库同时提供根目录 `docker-compose.yml`（统一栈）与宿主机脚本部署（本地用根目录的 `start.sh` / `status.sh` / `stop.sh`）。`tapcanvas/` 下的 `pnpm dev`、`compose:*`、`deploy` 脚本已移除（CESH-30）。
 
-`apps/hono-api/.env.example` 与 `apps/web/.env.example` 只给占位值：`JWT_SECRET`、`TAPCANVAS_ADMIN_PASSWORD` 与两个对象存储公网地址在复制后必须换成自己的配置。
+`apps/hono-api/.env.example` 与 `apps/web/.env.example` 只给占位值：`TAPCANVAS_ADMIN_PASSWORD` 默认 `123456`（首次登录后请立即改密）；`JWT_SECRET` 与 `SETTINGS_ENCRYPTION_KEY` 留空或保持占位值时，`start.sh` 首次启动会自动生成强随机值写回本机未追踪 `.env`（`chmod 600`，不打印原文）。对象存储与第三方登录当前版本暂未启用，无需配置。管理端「系统设置与渠道配置」保存并发布后立即生效（未发布的配置组回退 `.env`）。
 
-### muse2api 管理台登录
+### muse2api 双 Key 管理面
 
-`muse2api` 自 v1.6.20 起使用独立登录页：未登录打开 `http://127.0.0.1:18610/admin` 会跳到 `/login`。管理员密码取自 `muse2api/.env` 的 `MUSE2API_ADMIN_PASSWORD`；未配置时服务首次启动自动生成 `adm_` 开头的密码并写回该文件，在本机查看：
+`muse2api` 采用 headless 形态：不再内置管理台页面，管理面由管理端「服务接入 / Key 管理」经 hono-api 转发 `/admin/*`，使用 header 管理 Key 鉴权。
 
-```bash
-grep '^MUSE2API_ADMIN_PASSWORD=' muse2api/.env
-```
+- `MUSE2API_API_KEY`（`m2a_` 前缀）：`/v1/*` 生成接口凭证，hono-api、Agents Bridge 与脚本都走这条路。
+- `MUSE2API_ADMIN_KEY`（`adm_` 前缀）：`/admin/*` 管理面专用凭证，必须与 `MUSE2API_API_KEY` 不同值；`muse2api/.env` 与 `tapcanvas/apps/hono-api/.env` 需配置为同值。未配置时回退校验生成 Key（仅开发/回滚形态，生产请显式配置）。根目录 `.env.example` 已留位，`scripts/docker-deploy.sh init` 会自动生成随机管理 Key。
 
-`MUSE2API_KEY` 只用于 `/v1/*` 与管理 API 的 Header Key（`Authorization: Bearer` 或 `X-API-Key`），hono-api、Agents Bridge 与脚本都走这条路，不受登录页影响；它不能用来登录管理台。修改或删除 `MUSE2API_ADMIN_PASSWORD` 后重启 `muse2api` 即可重置密码，已登录的会话随之失效。
-
-管理台的「一键从 GitHub 在线更新」拉取的是上游仓库，会连独立登录页一起覆盖，升级前先按 `roadmap.md` 确定更新策略。
+管理端「服务接入 / Key 管理」可查看 Key 掩码与接入地址；轮换 Key 在部署形态下返回 409 并给出重建步骤。
 
 ### 号池对话不可用时
 
-首页对话提示「创作引擎暂时无法回复」，或画布对话提示「找不到聊天输入框」时，先用号池里的账号打开 `https://muse.ai/thread/new`：如果页面显示「Muse已解除关联」，说明上游解除了该账号的 Muse 关联，与代理、Cookie 有效期和本机服务无关。点页面上的「提交工单」申请重新关联，或导入新的可用账号，再到号池管理台 `http://127.0.0.1:18610/admin` 对该账号点「测试」确认。号池返回的原始原因可在 `logs/tapcanvas-api.log` 的 `[home-direct-chat] upstream failed` 行里查看。
+首页对话提示「创作引擎暂时无法回复」，或画布对话提示「找不到聊天输入框」时，先用号池里的账号打开 `https://muse.ai/thread/new`：如果页面显示「Muse已解除关联」，说明上游解除了该账号的 Muse 关联，与代理、Cookie 有效期和本机服务无关。点页面上的「提交工单」申请重新关联，或导入新的可用账号，再到管理端「号池与告警」对该账号点「测试」确认。号池返回的原始原因可在 `logs/tapcanvas-api.log` 的 `[home-direct-chat] upstream failed` 行里查看。
 
 ### 用户端界面
 
@@ -94,11 +107,11 @@ git reset --hard backup/pre-ui-reskin-031c73a
 
 注册必须使用邮箱验证码：在登录层「注册」Tab 填入邮箱，收到 6 位验证码后设置 6–128 位密码，注册成功即自动登录，并赠送新用户积分（`AUTH_REGISTER_WELCOME_CREDITS`，默认 50）。已注册账号可用「用户名或邮箱 + 密码」登录，也可在登录层切换为邮箱验证码登录；忘记密码时经「忘记密码」用邮箱验证码重置，重置后该账号已登录的设备全部下线。
 
-Hono 默认关闭自助注册。在 Hono 进程环境中设定 `AUTH_PASSWORD_REGISTRATION_ENABLED=1` 并重启后，门户右上角才出现「注册」。验证码 10 分钟内有效，同一邮箱同一用途 60 秒内只能发送一次。
+Hono 默认关闭自助注册。在管理端「系统设置与渠道配置 → G02 注册登录与会话」打开「开放注册 / 密码注册 / 验证码登录 / 找回密码」并发布后立即生效（未发布时使用 `.env` 的 `AUTH_PASSWORD_REGISTRATION_ENABLED=1` 等基线配置）。验证码 10 分钟内有效，同一邮箱同一用途 60 秒内只能发送一次。
 
 #### 邮件服务配置
 
-发码需配置以下任意一种邮件通道，按「阿里云 → SMTP → Resend」取第一个配置完整者，均未配置时发码接口返回 `503 邮件服务未配置`。
+发码需配置以下任意一种邮件通道，按「阿里云 → SMTP → Resend」取第一个配置完整者，均未配置时发码接口返回 `503 邮件服务未配置`。也可以在管理端「G03 发件邮箱与通知通道」填写、测试并发布，发布后优先覆盖 `.env`（未发布时回退 `.env`）。
 
 | 通道 | 环境变量 | 说明 |
 | --- | --- | --- |
@@ -133,6 +146,14 @@ Hono 默认关闭自助注册。在 Hono 进程环境中设定 `AUTH_PASSWORD_RE
 
 逐项清单、前后对比与回退命令见 [规格说明](spec.md)「废弃业务模块与死接口摘除、品牌收口（CESH-31）」。清理前的本地 `dev` 留有备份标签 `backup/pre-phase2-cleanup-400abb2`；阶段二清理已由 CESH-40 逐笔 cherry-pick 合入本地 `dev`。
 
+## 商业化 Phase A（CESH-48）
+
+管理端新增商业化 Phase A：单管理员与审计、系统设置与渠道配置（邮箱三通道 / ZPAY）、积分包商品版本与锁价、用户端收银台与订单恢复、ZPAY 异步通知与主动查单、积分总账与失败补偿、整单原路退款与人工终态、批量查单、CSV 对账与经营总览、最小紧急下架。公众收款默认关闭，须在隔离环境完成商户受控联验后通过部署开关开放；密钥由 `SETTINGS_ENCRYPTION_KEY` 加密落库，接口只回掩码。实现边界与验证记录见 [规格说明](spec.md)「商业化 Phase A」。
+
+## 充值与会员入口（CESH-59）
+
+画布顶栏积分旁与账户菜单新增「充值 / 会员」入口，账号中心「充值与订单」页按积分包 / 周期会员展示套餐、支持支付宝/微信扫码与表单收银台、倒计时与到账轮询、订单继续支付与整单退款；未开收款时显示「在线充值暂未开放」。管理端「商品与权益」可一键生成示例套餐草稿（幂等、不自动上架），`docs/QUICKSTART.md` 补入 ZPAY 正式开通 5 步检查表。详见 [规格说明](spec.md)「用户端充值与会员入口、收银台升级与 ZPAY 开收清单」。
+
 ## 安全约定
 
 - 严禁提交或泄露任何 `.env`、密钥、Cookie 或数据库文件（已在 `.gitignore` 中忽略）。
@@ -141,6 +162,7 @@ Hono 默认关闭自助注册。在 Hono 进程环境中设定 `AUTH_PASSWORD_RE
 
 ## 文档
 
+- [上手手册（QUICKSTART）](docs/QUICKSTART.md)（环境准备、端口、默认管理员、后台填 Key、建库迁移启动与常见报错）
 - [规格说明](spec.md) · [路线图](roadmap.md)（规格里含上游遗留模块去留定案、CESH-30 与 CESH-31 清理记录、验证码邮件品牌模板，路线图里含分阶段清理进度）
 - [工作区信息架构规格（方案 A：对话 / 画布 / 资产库分轨）](docs/spec-scheme-a-workspace-ia.md)
 - [安全后门审计与来源/品牌信息清理报告](docs/security-and-cleanup-report.md)
@@ -149,3 +171,7 @@ Hono 默认关闭自助注册。在 Hono 进程环境中设定 `AUTH_PASSWORD_RE
 ## 许可证
 
 仓库内代码来源多元、许可证并存（MIT、Apache-2.0、CC0-1.0），分发前请逐一核对各目录下的 `LICENSE` / `NOTICE` 文件，对照表见 [tapcanvas/README.md](tapcanvas/README.md#许可证)。
+
+## 商业化 Phase B（CESH-49）
+
+管理端继续补齐运营与风控治理：十组系统设置（品牌/登录安全/发件/签到邀请预算/计费限流/存储媒体/号池告警/支付/内容字典/任务调度）；全站公告（横幅/首页弹窗/紧急维护、时间窗、游客隔离与关闭策略）；分群站内通知（受众快照、模板、分批投递、停发与撤回未读、送达与有效已读率）；门面版本发布/回滚、作品审核与下架申诉；周期会员（月/季/年锚点发分、跨月末与闰年不漂移、停机补发不重复）与邀请预算并发防超支；号池真实探活分层告警与隔离恢复、模型定价历史与任务成本分析。实现边界、迁移与验证记录见 [规格说明](spec.md)「商业化 Phase B」。已随 CESH-57 合入本地 `dev` 并应用迁移（未推送公开仓库）。

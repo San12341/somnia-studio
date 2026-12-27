@@ -61,7 +61,7 @@ function mapSubscriptionRowToDto(row: SubscriptionRow): SubscriptionDto {
 		status: row.status as "active" | "expired" | "canceled",
 		startAt: row.start_at,
 		endAt: row.end_at,
-		billingCycle: row.billing_cycle as "monthly" | "annual",
+		billingCycle: row.billing_cycle as "monthly" | "quarterly" | "annual",
 		durationDays: Number(row.duration_days ?? 0) || 0,
 		monthlyCredits: Number(row.monthly_credits ?? 0) || 0,
 		dailyGiftCredits: Number(row.daily_gift_credits ?? 0) || 0,
@@ -125,13 +125,8 @@ export async function upsertCommerceDictionaryItem(c: AppContext, ownerId: strin
 	sortOrder?: number;
 }) {
 	if (input.dictType === ACCOUNT_SETTINGS_DICT_TYPE) {
-		if (!isAdminRequest(c)) {
-			throw new AppError("平台账户配置仅管理员可操作", { status: 403, code: "platform_account_admin_required" });
-		}
-		const platformOwnerId = resolveConfiguredPlatformOwnerId(c);
-		if (ownerId !== platformOwnerId) {
-			throw new AppError("平台账户配置归属不正确", { status: 403, code: "platform_account_owner_invalid" });
-		}
+		if (!isAdminRequest(c)) throw new AppError("平台账户配置仅管理员可操作", { status: 403, code: "platform_account_admin_required" });
+		throw new AppError("平台账户配置已收口至系统设置，请通过统一配置入口修改", { status: 409, code: "UNIFIED_ENTRY_REQUIRED" });
 	}
 	const nowIso = new Date().toISOString();
 	await upsertDictionaryRow(c.env.DB, {
@@ -162,13 +157,8 @@ export async function deleteCommerceDictionaryItem(
 		: await getDictionaryById(c.env.DB, actorUserId, id);
 	if (!row) throw new AppError("Dictionary item not found", { status: 404, code: "dictionary_not_found" });
 	if (row.dict_type === ACCOUNT_SETTINGS_DICT_TYPE) {
-		if (!admin) {
-			throw new AppError("平台账户配置仅管理员可操作", { status: 403, code: "platform_account_admin_required" });
-		}
-		const platformOwnerId = resolveConfiguredPlatformOwnerId(c);
-		if (row.owner_id !== platformOwnerId) {
-			throw new AppError("Dictionary item not found", { status: 404, code: "dictionary_not_found" });
-		}
+		if (!admin) throw new AppError("平台账户配置仅管理员可操作", { status: 403, code: "platform_account_admin_required" });
+		throw new AppError("平台账户配置已收口至系统设置，请通过统一配置入口修改", { status: 409, code: "UNIFIED_ENTRY_REQUIRED" });
 	}
 	await deleteDictionaryRow(c.env.DB, row.owner_id, row.id);
 }

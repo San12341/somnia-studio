@@ -175,7 +175,7 @@ describe("account security contracts", () => {
 			updated: false,
 		});
 		expect(prisma.user_notifications.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-			where: { id: "notification-1", user_id: "user-1", read_at: null },
+			where: { id: "notification-1", user_id: "user-1", read_at: null, revoked_at: null },
 		}));
 	});
 

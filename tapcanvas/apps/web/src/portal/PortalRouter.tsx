@@ -5,6 +5,7 @@ import { CanvasLoadingScreen } from '../ui/CanvasLoadingScreen'
 import { ToastHost } from '../ui/toast'
 import { spaReplace } from '../utils/spaNavigate'
 import { PortalAtmosphere } from './PortalAtmosphere'
+import AnnouncementHost from './AnnouncementHost'
 import type { PortalRoute } from './PortalHeader'
 import { PortalShellContext } from './PortalShellContext'
 import { PortalSidebar } from './PortalSidebar'
@@ -121,6 +122,7 @@ export function PortalRouter({ route, authEntry = null }: { route: PortalPageRou
           onCloseMobile={() => setMobileSidebarOpen(false)}
           onRequestLogin={requestLogin}
         />
+        <AnnouncementHost route={route} />
         <div className="tc-portal-route">
           <React.Suspense fallback={null}>
             <PortalAuthSlot onRequestLogin={requestLogin} onRequestRegister={requestRegister} />

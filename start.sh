@@ -17,6 +17,52 @@ export NO_PROXY="${NO_PROXY//[\[\]]/}"
 export no_proxy="${no_proxy:-}"
 export no_proxy="${no_proxy//[\[\]]/}"
 
+# 首次启动安全兜底：本机 .env 缺少 JWT_SECRET / SETTINGS_ENCRYPTION_KEY 时自动生成
+# 强随机值写回 .env（chmod 600，不打印密钥原文），避免管理端保存发信 Key 时因缺主密钥报 503。
+ENV_FILE="$ROOT/tapcanvas/apps/hono-api/.env"
+if [ ! -f "$ENV_FILE" ]; then
+  echo "[start.sh] missing $ENV_FILE; copy tapcanvas/apps/hono-api/.env.example to .env and set DATABASE_URL first" >&2
+  exit 1
+fi
+python3 - "$ENV_FILE" <<'PY'
+import os, re, secrets, sys
+
+env_path = sys.argv[1]
+placeholders = {
+    "JWT_SECRET": {"", "replace-with-a-random-secret", "dev-secret"},
+    "SETTINGS_ENCRYPTION_KEY": {"", "replace-with-a-strong-random-value", "replace-with-a-random-secret"},
+}
+with open(env_path, "r", encoding="utf-8") as f:
+    lines = f.read().splitlines()
+changed = False
+for key, invalid in placeholders.items():
+    pattern = re.compile(r"^\s*" + re.escape(key) + r"\s*=\s*(.*)$")
+    match_index = None
+    current = None
+    for index, line in enumerate(lines):
+        match = pattern.match(line)
+        if match:
+            match_index = index
+            current = match.group(1).strip().strip('"').strip("'")
+            break
+    if current is None or current in invalid:
+        generated = secrets.token_hex(32)
+        if match_index is None:
+            lines.append(f"{key}={generated}")
+        else:
+            lines[match_index] = f"{key}={generated}"
+        changed = True
+        print(f"[start.sh] generated local {key} and wrote it to .env (value hidden)")
+if changed:
+    temp_path = env_path + ".tmp"
+    with open(temp_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(temp_path, 0o600)
+    os.replace(temp_path, env_path)
+else:
+    os.chmod(env_path, 0o600)
+PY
+
 spawn_detached() {
   local name="$1"
   local cwd="$2"

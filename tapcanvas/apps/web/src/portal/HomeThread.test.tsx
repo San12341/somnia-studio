@@ -81,6 +81,7 @@ describe('HomeThread', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '编辑后重发' }))
     expect(handlers.onEdit).toHaveBeenCalledWith('turn-1')
+    expect(screen.getByRole('button', { name: '去充值' })).toBeInTheDocument()
   })
 
   it('does not offer retry when the generation task is still running in the background', () => {
@@ -135,12 +136,14 @@ describe('HomeThread', () => {
 
     expect(document.querySelector('.somnia-media img')).toHaveAttribute('src', IMAGE)
     expect(screen.queryByRole('button', { name: '引用' })).toBeNull()
+    expect(screen.getByRole('button', { name: '下载图片' })).toBeInTheDocument()
+    expect(screen.getByText('媒体链接限时有效，请尽快下载保存')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '转入画布' }))
     expect(handlers.onOpenInCanvas).toHaveBeenCalledWith(turn)
   })
 
-  it('offers the canvas hand-off next to the download for a generated video', () => {
+  it('offers one-click download on the media card next to the canvas hand-off for a generated video', () => {
     const turn = buildTurn({
       content: '',
       assets: [{ type: 'video', title: null, url: VIDEO, thumbnailUrl: null, vendor: null, modelKey: null, taskId: 'task-2' }],
@@ -150,7 +153,8 @@ describe('HomeThread', () => {
     expect(document.querySelector('.somnia-media video')).toHaveAttribute('src', VIDEO)
     fireEvent.click(screen.getByRole('button', { name: '转入画布' }))
     expect(handlers.onOpenInCanvas).toHaveBeenCalledWith(turn)
-    expect(screen.getByRole('link', { name: '下载视频' })).toHaveAttribute('href', VIDEO)
+    expect(screen.getByRole('button', { name: '下载视频' })).toBeInTheDocument()
+    expect(screen.getByText('媒体链接限时有效，请尽快下载保存')).toBeInTheDocument()
   })
 
   it('keeps the canvas hand-off on a generation restored from history', () => {

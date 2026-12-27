@@ -126,6 +126,7 @@ import {
 	buildStablePublicChatTurnId,
 	handlePublicAgentsChatRoute,
 	isBillableChatTurn,
+	shouldSettleChatTurn,
 } from "./public-agents-chat";
 import {
 	buildInflightChatTurnKey,
@@ -284,6 +285,15 @@ function verdictResponse(turnVerdict: string, logicalStatus: string): Parameters
 		},
 	} as unknown as Parameters<typeof isBillableChatTurn>[0];
 }
+
+describe("shouldSettleChatTurn", () => {
+	it("系统失败/超时/空回复释放，用户停止仅已出首字结算", () => {
+		expect(shouldSettleChatTurn({ billable: false, userInterrupted: false, assistantContentStarted: false })).toBe(false);
+		expect(shouldSettleChatTurn({ billable: false, userInterrupted: true, assistantContentStarted: false })).toBe(false);
+		expect(shouldSettleChatTurn({ billable: false, userInterrupted: true, assistantContentStarted: true })).toBe(true);
+		expect(shouldSettleChatTurn({ billable: true, userInterrupted: false, assistantContentStarted: false })).toBe(true);
+	});
+});
 
 describe("isBillableChatTurn", () => {
 	it("bills turns that delivered a reply, asked for input or suspended for a durable continuation", () => {
@@ -472,7 +482,7 @@ describe("public chat turn billing", () => {
 
 	describe("回合被中断", () => {
 		it.each([
-			["chat_turn_user_interrupt", "settled"],
+			["chat_turn_user_interrupt", "released"],
 			["provider_stream_interrupted", "released"],
 		] as const)("中断原因 %s → %s", async (reasonCode, outcome) => {
 			const turn = nextTurn();
@@ -487,8 +497,31 @@ describe("public chat turn billing", () => {
 			const result = await pending;
 
 			expect(result.body).toContain("turn_interrupted");
-			// 用户主动停止时模型已按其请求执行过，照常结算；上游流中断引起的系统恢复按失败解冻。
+			// 未输出首字前用户停止与上游中断都全额退；已出首字后用户停止才结算。
 			expectBilling(outcome);
+		});
+
+		it("用户停止前已输出首字：照常结算", async () => {
+			const turn = nextTurn();
+			fetchWithHttpDebugLog.mockImplementation((_c: unknown, _url: string, init: RequestInit) => {
+				const encoder = new TextEncoder();
+				const stream = new ReadableStream<Uint8Array>({
+					start(controller) {
+						const delta = "这是模型已经输出的首字与后续内容，长度超过刷新阈值，确保事件已发出。";
+						controller.enqueue(encoder.encode(`data: ${JSON.stringify(deltaFrame(delta))}\n\n`));
+						init.signal?.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")));
+					},
+				});
+				return Promise.resolve(new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } }));
+			});
+
+			const pending = chat(turn);
+			await vi.waitFor(() => expect(fetchWithHttpDebugLog).toHaveBeenCalledTimes(1));
+			await new Promise(resolve => setTimeout(resolve, 150));
+			interruptInflightChatTurn(buildInflightChatTurnKey(USER_ID, turn.sessionKey), turn.publicTurnId, "chat_turn_user_interrupt");
+			await pending;
+
+			expectBilling("settled");
 		});
 	});
 

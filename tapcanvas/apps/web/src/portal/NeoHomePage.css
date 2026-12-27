@@ -1008,7 +1008,12 @@
   width: 100%;
 }
 
-.somnia-media > a {
+.somnia-media__item {
+  position: relative;
+  min-width: 0;
+}
+
+.somnia-media__item > a {
   display: block;
   min-width: 0;
 }
@@ -1036,8 +1041,38 @@
   width: 100%;
 }
 
-.somnia-media > a:hover img {
+.somnia-media__item > a:hover img {
   border-color: rgba(255, 255, 255, 0.22);
+}
+
+.somnia-media__download {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  background: rgba(10, 10, 14, 0.72);
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.somnia-media__download:hover {
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.somnia-media__hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.45);
 }
 
 /* 轻量操作条 */

@@ -2,6 +2,7 @@ import { rebaseCanvasFlowOnConflict } from './canvas/persistence/flowConflictReb
 import { readCanvasMembership } from '@tapcanvas/workflow-kernel-protocol'
 import { prepareCanvasMembershipSave } from './canvas/persistence/canvasMembership'
 import React from 'react'
+import { BillingOrdersView } from './billing/BillingOrdersView'
 import { AppShell, ActionIcon, Group, Box, Button, Badge, Text, Tooltip, UnstyledButton } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { IconCoins, IconBooks } from '@tabler/icons-react'
@@ -86,6 +87,7 @@ import AgentAdminWorkbenchPanel from './ui/AgentAdminWorkbenchPanel'
 import { useAgentCanvasDeepLink } from './ui/agent-task-execution/useAgentCanvasDeepLink'
 import { StudioProjectNameEditor } from './ui/StudioProjectNameEditor'
 import { PortalAccountMenu } from './portal/PortalAccountMenu'
+import { requestAccountCenter } from './portal/accountCenterBridge'
 import { compileAgentWorkflow } from './canvas/agentWorkflowExecution'
 import { compileVideoWorkflow } from './canvas/videoWorkflowExecution'
 import { AGENT_WORKFLOW_KEY } from '@tapcanvas/workflow-kernel-protocol'
@@ -1808,6 +1810,14 @@ function CanvasApp({
 					>
 						{headerPointsLoading ? '…' : String(Math.max(0, Number(headerTeam?.creditsAvailable || 0)))}
 					</Badge>
+					<Button
+						className="app-credit-recharge-entry"
+						size="xs"
+						variant="light"
+						onClick={() => requestAccountCenter('orders')}
+					>
+						充值 / 会员
+					</Button>
                 </>
               ) : null}
               <Tooltip label="章节画布" withArrow>
@@ -2129,6 +2139,9 @@ export default function App(): JSX.Element {
     return () => window.removeEventListener('popstate', onPop)
   }, [])
 
+  if (typeof window !== 'undefined' && window.location.pathname === '/billing/return') {
+    return <main style={{ maxWidth: 720, margin: '48px auto', padding: 24 }}><BillingOrdersView returnOnly /></main>
+  }
   const performanceHarnessEnabled = import.meta.env.DEV
     || import.meta.env.VITE_ENABLE_CANVAS_PERFORMANCE_HARNESS === '1'
   if (performanceHarnessEnabled && window.location.pathname === '/__canvas-performance') {

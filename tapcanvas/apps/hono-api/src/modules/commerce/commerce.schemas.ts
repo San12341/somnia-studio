@@ -47,12 +47,12 @@ function isValidTimeZone(value: string): boolean {
 
 const TimeZoneSchema = z.string().trim().min(1).max(64).refine(isValidTimeZone, "无效的 IANA 时区");
 
-export const MembershipBillingCycleSchema = z.enum(["monthly", "annual"]);
+export const MembershipBillingCycleSchema = z.enum(["monthly", "quarterly", "annual"]);
 export type MembershipBillingCycle = z.infer<typeof MembershipBillingCycleSchema>;
 
 const MembershipSkuConfigSchema = z.object({
 	billingCycle: MembershipBillingCycleSchema,
-	durationDays: z.number().int().min(1).max(365),
+	durationDays: z.number().int().min(1).max(400),
 	monthlyCredits: z.number().int().min(1).max(100_000_000),
 	dailyGiftCredits: z.number().int().min(1).max(10_000_000),
 	concurrencyLimit: z.number().int().min(1).max(1_000),
@@ -74,7 +74,7 @@ export type MembershipPlanPresentation = z.infer<typeof MembershipPlanPresentati
 
 export const MembershipConfigSchema = z.object({
 	billingCycle: MembershipBillingCycleSchema,
-	durationDays: z.number().int().min(1).max(365),
+	durationDays: z.number().int().min(1).max(400),
 	monthlyCredits: z.number().int().min(1).max(100_000_000),
 	dailyGiftCredits: z.number().int().min(1).max(10_000_000),
 	concurrencyLimit: z.number().int().min(1).max(1_000),

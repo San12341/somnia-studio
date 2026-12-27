@@ -2,6 +2,7 @@ import { Loader, Modal } from '@mantine/core'
 import { IconCoins, IconShoppingBag } from '@tabler/icons-react'
 import type { SkillMarketplaceItemDto } from '../../api/server'
 import { SkillLogo } from './SkillLogo'
+import { requestAccountCenter } from '../../portal/accountCenterBridge'
 
 type SkillPurchaseConfirmDialogProps = {
 	opened: boolean
@@ -70,9 +71,21 @@ export function SkillPurchaseConfirmDialog({
 
 			<footer className="tc-skill-confirm-dialog__footer">
 				<button className="tc-skill-confirm-dialog__cancel" type="button" disabled={purchasing} onClick={onClose}>取消</button>
-				<button className="tc-skill-confirm-dialog__confirm" type="button" disabled={purchasing || insufficientCredits} onClick={() => { void onConfirm() }}>
+				<button
+					className="tc-skill-confirm-dialog__confirm"
+					type="button"
+					disabled={purchasing}
+					onClick={() => {
+						if (insufficientCredits) {
+							onClose()
+							requestAccountCenter('orders')
+							return
+						}
+						void onConfirm()
+					}}
+				>
 					{purchasing ? <Loader className="tc-skill-confirm-dialog__button-loader" size={14} color="dark" /> : <IconShoppingBag className="tc-skill-confirm-dialog__button-icon" size={15} />}
-					<span className="tc-skill-confirm-dialog__button-label">{insufficientCredits ? '积分不足' : purchasing ? '购买中' : '确认购买'}</span>
+					<span className="tc-skill-confirm-dialog__button-label">{insufficientCredits ? '去充值' : purchasing ? '购买中' : '确认购买'}</span>
 				</button>
 			</footer>
 		</Modal>

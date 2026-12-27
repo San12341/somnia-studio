@@ -17,6 +17,7 @@ import { startLocalWorkflowScheduleScanner } from "../src/modules/execution/exec
 import { createRedisWorkflowNodeQueueConsumer } from "../src/modules/execution/execution.redis-queue";
 import type { WorkerEnv } from "../src/types";
 import { startWorkflowRuntimeControlServer } from "../src/platform/node/workflow-runtime-remote";
+import { createWorkerSettingsRefresher } from "../src/modules/commercial/settings-runtime";
 
 setGlobalDispatcher(new Agent({
 	headersTimeout: 0,
@@ -56,6 +57,8 @@ async function main(): Promise<void> {
 	const env = await createNodeWorkerEnv() as WorkerEnv & Readonly<{
 		WORKFLOW_NODE_QUEUE_CLOSE?: () => Promise<void>;
 	}>;
+	const refreshRuntimeSettings = createWorkerSettingsRefresher(env);
+	await refreshRuntimeSettings();
 	if (!env.EXECUTION_DO) throw new Error("Workflow runtime worker requires local EXECUTION_DO");
 	const startupFacts = assertWorkflowRuntimeStartupReady(env);
 	const ownership = await acquireWorkflowRuntimeOwnership();
@@ -76,7 +79,10 @@ async function main(): Promise<void> {
 	const consumer = createRedisWorkflowNodeQueueConsumer({
 		redisUrl,
 		concurrency,
-		dispatch: (job) => handleWorkflowNodeJob(env, job),
+		dispatch: async (job) => {
+			await refreshRuntimeSettings();
+			return handleWorkflowNodeJob(env, job);
+		},
 		onFailure: ({ job, error }) => {
 			console.error("[workflow-node-worker] job failed", {
 				executionId: job.executionId,
@@ -90,6 +96,12 @@ async function main(): Promise<void> {
 	});
 	const stopScheduleScanner = startLocalWorkflowScheduleScanner(env);
 	const stopNodeReconciler = startPersistedWorkflowNodeReconciler(env);
+	const settingsTimer = setInterval(() => {
+		void refreshRuntimeSettings().catch((error: unknown) => {
+			console.error("[workflow-runtime-worker] runtime settings refresh failed", error instanceof Error ? error.message : String(error));
+		});
+	}, 15_000);
+	settingsTimer.unref?.();
 	const startedAt = new Date().toISOString();
 	writeReadyFile(readyFile, startedAt);
 	const heartbeatTimer = setInterval(() => {
@@ -108,6 +120,7 @@ async function main(): Promise<void> {
 		stopping = true;
 		console.log(`[workflow-runtime-worker] ${reason}; draining`);
 		clearInterval(heartbeatTimer);
+		clearInterval(settingsTimer);
 		fs.rmSync(readyFile, { force: true });
 		stopScheduleScanner();
 		stopNodeReconciler();

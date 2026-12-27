@@ -1384,6 +1384,10 @@ ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS credit_grants_issued INTEGER 
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS next_credit_grant_at TEXT;
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai';
 ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS canceled_at TEXT;
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS billing_order_id TEXT;
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS anchor_local TEXT;
+ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS grant_paused BOOLEAN NOT NULL DEFAULT false;
+CREATE UNIQUE INDEX IF NOT EXISTS subscriptions_billing_order_unique ON subscriptions(billing_order_id) WHERE billing_order_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_subscriptions_owner_status_time ON subscriptions(owner_id, status, start_at, end_at);
 CREATE INDEX IF NOT EXISTS idx_subscriptions_membership_credit_due ON subscriptions(status, next_credit_grant_at);
@@ -1617,6 +1621,9 @@ CREATE TABLE IF NOT EXISTS referral_config (
 	invitee_welcome_credits INTEGER NOT NULL DEFAULT 1000,
 	updated_at TEXT NOT NULL
 );
+-- 补齐 20260504 迁移新增的充值积分换算列，保证全新库在 repair 迁移前已具备这两列
+ALTER TABLE referral_config ADD COLUMN IF NOT EXISTS recharge_credits_per_yuan DOUBLE PRECISION NOT NULL DEFAULT 0.5;
+ALTER TABLE referral_config ADD COLUMN IF NOT EXISTS min_recharge_yuan_for_bonus DOUBLE PRECISION NOT NULL DEFAULT 10;
 
 -- Referral bonus grant log (idempotency + audit)
 CREATE TABLE IF NOT EXISTS referral_grant_log (
@@ -1817,3 +1824,84 @@ CREATE TABLE IF NOT EXISTS production_run_leases (
 );
 CREATE INDEX IF NOT EXISTS idx_production_run_leases_expires_at ON production_run_leases(expires_at);
 ALTER TABLE chapters ADD COLUMN IF NOT EXISTS film_spec TEXT;
+
+-- Phase B：公告、分群站内信、门面审核、奖励预算与号池探测（与 prisma/migrations/202612270001_commercial_phase_b 保持一致）
+ALTER TABLE user_notifications ADD COLUMN IF NOT EXISTS campaign_id TEXT;
+ALTER TABLE user_notifications ADD COLUMN IF NOT EXISTS revoked_at TEXT;
+ALTER TABLE user_notifications ADD COLUMN IF NOT EXISTS revocation_reason TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS inbox_once ON user_notifications(campaign_id,user_id) WHERE campaign_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS inbox_live ON user_notifications(user_id,created_at DESC) WHERE revoked_at IS NULL;
+CREATE TABLE IF NOT EXISTS reward_budgets (
+ campaign_id TEXT PRIMARY KEY, cap_credits BIGINT NOT NULL CHECK(cap_credits>=0),
+ granted_credits BIGINT NOT NULL DEFAULT 0 CHECK(granted_credits BETWEEN 0 AND cap_credits)
+);
+CREATE TABLE IF NOT EXISTS reward_events (
+ event_key TEXT PRIMARY KEY, campaign_id TEXT NOT NULL REFERENCES reward_budgets(campaign_id),
+ beneficiary_id TEXT NOT NULL REFERENCES users(id), invitee_id TEXT NOT NULL REFERENCES users(id),
+ kind TEXT NOT NULL, credits INTEGER NOT NULL CHECK(credits>0), granted_at TIMESTAMPTZ NOT NULL,
+ UNIQUE(campaign_id,beneficiary_id,invitee_id,kind)
+);
+CREATE TABLE IF NOT EXISTS announcements (
+ id TEXT NOT NULL, version INTEGER NOT NULL, position_key TEXT NOT NULL, audience TEXT NOT NULL,
+ title TEXT NOT NULL, source_format TEXT NOT NULL, source_body TEXT NOT NULL, clean_html TEXT NOT NULL,
+ button JSONB, start_at TIMESTAMPTZ NOT NULL, end_at TIMESTAMPTZ NOT NULL,
+ priority INTEGER NOT NULL, sort_weight INTEGER NOT NULL DEFAULT 0, dismiss_policy TEXT NOT NULL, notice_version INTEGER NOT NULL DEFAULT 1,
+ state TEXT NOT NULL, published_at TIMESTAMPTZ, offline_at TIMESTAMPTZ,
+ PRIMARY KEY(id,version), CHECK(end_at>start_at)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS announcement_current ON announcements(id) WHERE state='PUBLISHED';
+CREATE INDEX IF NOT EXISTS announcement_window ON announcements(position_key,state,start_at,end_at);
+CREATE TABLE IF NOT EXISTS announcement_dismissals (
+ user_id TEXT NOT NULL REFERENCES users(id), announcement_id TEXT NOT NULL, notice_version INTEGER NOT NULL,
+ dismissed_at TIMESTAMPTZ NOT NULL, until_at TIMESTAMPTZ, PRIMARY KEY(user_id,announcement_id,notice_version)
+);
+CREATE TABLE IF NOT EXISTS announcement_events (
+ event_id TEXT PRIMARY KEY, announcement_id TEXT NOT NULL, version INTEGER NOT NULL, kind TEXT NOT NULL,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(), FOREIGN KEY(announcement_id,version) REFERENCES announcements(id,version)
+);
+CREATE TABLE IF NOT EXISTS notification_preferences (
+ user_id TEXT PRIMARY KEY REFERENCES users(id), promo_enabled BOOLEAN NOT NULL DEFAULT true,
+ quiet_start TIME, quiet_end TIME, timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai'
+);
+CREATE TABLE IF NOT EXISTS notification_templates (
+ template_key TEXT NOT NULL, version INTEGER NOT NULL, type TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+ action_url TEXT, variables JSONB NOT NULL DEFAULT '[]'::jsonb, enabled BOOLEAN NOT NULL,
+ PRIMARY KEY(template_key,version)
+);
+CREATE TABLE IF NOT EXISTS notification_campaigns (
+ id TEXT PRIMARY KEY, request_key TEXT UNIQUE, event_key TEXT UNIQUE, template_snapshot JSONB NOT NULL,
+ audience JSONB NOT NULL, snapshot_at TIMESTAMPTZ NOT NULL, expires_at TIMESTAMPTZ NOT NULL,
+ scheduled_at TIMESTAMPTZ, status TEXT NOT NULL, execution_version BIGINT NOT NULL DEFAULT 0,
+ stop_reason TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), finished_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS campaign_due ON notification_campaigns(status,scheduled_at);
+CREATE TABLE IF NOT EXISTS notification_recipients (
+ campaign_id TEXT NOT NULL REFERENCES notification_campaigns(id), user_id TEXT NOT NULL, variables JSONB,
+ status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_run_at TIMESTAMPTZ, lease_until TIMESTAMPTZ,
+ claim_version BIGINT NOT NULL DEFAULT 0, error_code TEXT, notification_id TEXT UNIQUE,
+ delivered_at TIMESTAMPTZ, read_at TIMESTAMPTZ, revoked_at TIMESTAMPTZ,
+ PRIMARY KEY(campaign_id,user_id), CHECK(read_at IS NULL OR revoked_at IS NULL)
+);
+CREATE INDEX IF NOT EXISTS recipient_due ON notification_recipients(campaign_id,status,next_run_at);
+CREATE TABLE IF NOT EXISTS showcase_versions (
+ id TEXT PRIMARY KEY, slot TEXT NOT NULL, version INTEGER NOT NULL, content JSONB NOT NULL,
+ start_at TIMESTAMPTZ NOT NULL, end_at TIMESTAMPTZ NOT NULL, state TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ UNIQUE(slot,version), CHECK(end_at>start_at)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS showcase_live ON showcase_versions(slot) WHERE state='LIVE';
+CREATE TABLE IF NOT EXISTS moderation_appeals (
+ id TEXT PRIMARY KEY, case_id TEXT NOT NULL REFERENCES moderation_cases(id),
+ author_id TEXT NOT NULL REFERENCES users(id), body TEXT NOT NULL, state TEXT NOT NULL,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS pool_probes (
+ id TEXT PRIMARY KEY, node_ref TEXT NOT NULL, account_ref TEXT, model_key TEXT NOT NULL,
+ kind TEXT NOT NULL, status TEXT NOT NULL, duration_ms INTEGER, trace_id TEXT NOT NULL,
+ error_code TEXT, checked_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS pool_window ON pool_probes(node_ref,model_key,checked_at DESC);
+CREATE TABLE IF NOT EXISTS pool_incidents (
+ id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, state TEXT NOT NULL,
+ first_seen_at TIMESTAMPTZ NOT NULL, last_seen_at TIMESTAMPTZ NOT NULL, muted_until TIMESTAMPTZ, revision BIGINT NOT NULL DEFAULT 1
+);
+CREATE UNIQUE INDEX IF NOT EXISTS incident_active ON pool_incidents(fingerprint) WHERE state<>'RESOLVED';

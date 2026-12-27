@@ -118,6 +118,9 @@ async function listPendingReservations(
           (r.actor_user_id IS NOT NULL AND r.actor_user_id != '')
           OR r.task_kind = 'legacy_frozen_balance'
         )
+        -- 退款定向冻结由退款专有流程处理，通用任务结算与清扫不得触碰。
+        AND COALESCE(r.task_kind, '') <> 'payment_refund'
+        AND r.task_id NOT LIKE 'refund:%'
         AND (COALESCE(d.deducted, 0) + COALESCE(l.released, 0)) < r.amount
       ORDER BY r.created_at ASC
       LIMIT ?

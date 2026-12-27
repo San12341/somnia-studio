@@ -2,9 +2,9 @@ import React from 'react'
 import {
   IconAlertCircle,
   IconCheck,
+  IconCoins,
   IconChevronDown,
   IconCopy,
-  IconDownload,
   IconLayoutGridAdd,
   IconPencil,
   IconQuote,
@@ -16,6 +16,7 @@ import { toast } from '../ui/toast'
 import { HomeMedia } from './HomeMedia'
 import type { HomeTurn } from './homeConversation'
 import { formatWaitSeconds } from './homeGenerationQueue'
+import { requestAccountCenter } from './accountCenterBridge'
 
 function AssistantHead(): JSX.Element {
   return (
@@ -103,6 +104,7 @@ function AssistantMessage({ turn, busy, onRetry, onEdit, onQuote, onOpenInCanvas
   const [detailOpen, setDetailOpen] = React.useState(false)
   const [copied, setCopied] = React.useState(false)
   const failed = assistant.status === 'failed'
+  const insufficientBalance = failed && /积分不足|余额不足|insufficient_credits|insufficient_balance/i.test(assistant.content)
 
   if (assistant.status === 'queued') {
     return <></>
@@ -158,10 +160,7 @@ function AssistantMessage({ turn, busy, onRetry, onEdit, onQuote, onOpenInCanvas
       <HomeMedia assets={assistant.assets} />
       {request.mode === 'video' && video ? (
         <div className="somnia-assistant__media-actions">
-          <a className="somnia-action somnia-action--primary" href={video.url} target="_blank" rel="noreferrer" download>
-            <IconDownload size={14} stroke={1.9} />下载视频
-          </a>
-          <button className="somnia-action" type="button" onClick={() => onOpenInCanvas(turn)}>
+          <button className="somnia-action somnia-action--primary" type="button" onClick={() => onOpenInCanvas(turn)}>
             <IconLayoutGridAdd size={14} stroke={1.9} />转入画布
           </button>
         </div>
@@ -190,6 +189,11 @@ function AssistantMessage({ turn, busy, onRetry, onEdit, onQuote, onOpenInCanvas
         {failed && assistant.retryable ? (
           <button className="somnia-action somnia-action--primary" type="button" disabled={busy} onClick={() => onRetry(turn.id)}>
             <IconRefresh size={14} stroke={2} />重试
+          </button>
+        ) : null}
+        {insufficientBalance ? (
+          <button className="somnia-action somnia-action--primary" type="button" disabled={busy} onClick={() => requestAccountCenter('orders')}>
+            <IconCoins size={14} stroke={1.9} />去充值
           </button>
         ) : null}
         {!failed && assistant.content ? (

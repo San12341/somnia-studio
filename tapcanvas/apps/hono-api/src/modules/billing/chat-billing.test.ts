@@ -52,6 +52,7 @@ describe("chatReservationTargetCredits", () => {
 describe("beginChatBilling", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		getMusePricingSnapshot.mockResolvedValue({ creditsByModelKey: new Map([["muse-spark", 3]]), specCreditsByModelSpecKey: new Map(), disabledModelKeys: new Set() });
 	});
 
 	it("以同一 effectId 创建可结算的 reservation handle", async () => {
@@ -69,8 +70,8 @@ describe("beginChatBilling", () => {
 			expect.anything(),
 			"user-1",
 			expect.objectContaining({
-				required: 500,
-				minimumRequired: 1,
+				required: 3,
+				minimumRequired: 3,
 				reservationTaskId: "turn-1",
 				taskKind: "agents_chat",
 				vendor: "muse_pool",
@@ -80,6 +81,7 @@ describe("beginChatBilling", () => {
 			effectId: "turn-1",
 			reservationTaskId: "turn-1",
 			reservedCredits: 500,
+			lockedCredits: 3,
 			modelKey: "muse-spark",
 		});
 	});
@@ -138,11 +140,13 @@ describe("settleChatBilling", () => {
 		effectId: "turn-1",
 		reservationTaskId: "turn-1",
 		reservedCredits: 500,
+		lockedCredits: 3,
 		modelKey: "muse-spark",
 	};
 
 	beforeEach(() => {
 		vi.clearAllMocks();
+		getMusePricingSnapshot.mockResolvedValue({ creditsByModelKey: new Map([["muse-spark", 3]]), specCreditsByModelSpecKey: new Map(), disabledModelKeys: new Set() });
 		settleTeamCreditsOnSuccess.mockResolvedValue(undefined);
 		releaseTeamCreditsOnFailure.mockResolvedValue(undefined);
 	});
@@ -163,7 +167,7 @@ describe("settleChatBilling", () => {
 		);
 	});
 
-	it("模型未定价时按冻结额结算（不资损）", async () => {
+	it("结算不受后续价格删除影响", async () => {
 		getMusePricingSnapshot.mockResolvedValue({
 			creditsByModelKey: new Map(),
 			specCreditsByModelSpecKey: new Map(),
@@ -175,11 +179,11 @@ describe("settleChatBilling", () => {
 		expect(settleTeamCreditsOnSuccess).toHaveBeenCalledWith(
 			expect.anything(),
 			"user-1",
-			expect.objectContaining({ amount: 500 }),
+			expect.objectContaining({ amount: 3 }),
 		);
 	});
 
-	it("取价失败（号池不可用）时按冻结额结算", async () => {
+	it("结算不受上游查价故障影响", async () => {
 		getMusePricingSnapshot.mockRejectedValue(new Error("pool unreachable"));
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
@@ -188,7 +192,7 @@ describe("settleChatBilling", () => {
 		expect(settleTeamCreditsOnSuccess).toHaveBeenCalledWith(
 			expect.anything(),
 			"user-1",
-			expect.objectContaining({ amount: 500 }),
+			expect.objectContaining({ amount: 3 }),
 		);
 		warn.mockRestore();
 	});

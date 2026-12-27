@@ -91,3 +91,6 @@ Thumbs.db
 *.zip
 *.tar.gz
 *.tar
+
+# 本地任务附件与隔离测试数据
+.agent_context/
