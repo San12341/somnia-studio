@@ -1,6 +1,6 @@
 """EXP-84 P0-3.1：请求级 ID 承载（纯 ASGI 中间件 + contextvars + Formatter + 线程助手）。
 
-设计依据：EXP-84 design.md v3 §3.1（G1 PASS）与 api-contract.md v1 C-4 / H-02（R-4）。
+设计依据：EXP-84 design.md v4 §3.1（G1 PASS，修正性升版待人类追认）与 api-contract.md C-4 / H-02（R-4）。
 
 四件事，单文件承载、不碰既有模块结构：
 
@@ -16,10 +16,14 @@
    - ``send_wrapper`` 只拦 ``http.response.start``，向响应头 append ``X-Request-ID``
      （append 前查重、已存在不重复追加），其余消息（含 SSE 全部分片）原样透传；
      不包裹 receive、不缓冲/不改写响应体、不迭代下游——对 SSE 零干扰；
-   - 注册位次（B-2）：在 ``app.add_middleware(CORSMiddleware, ...)`` **之前**注册
-     （Starlette ``build_middleware_stack`` 对用户中间件以 reversed 遍历包裹，
-     先添加者居外层），CORS 层自身响应（preflight OPTIONS、CORS 拒绝）流经
-     同一 send_wrapper 同样带头。
+   - 注册位次（B-2，design v4 / ``app.py`` 实跑纪律口径）：本仓现行 starlette 1.x
+     ``add_middleware`` 为 ``insert(0)``——**后添加者居外层**，故注册行置于
+     ``app.add_middleware(CORSMiddleware, ...)`` **之后**（实现自证：preflight
+     OPTIONS 实跑带头，tests/test_request_context.py 用例 6 即位次证据）；与
+     design v3 原文「先添加者居外层、注册于 CORS 之前」的版本前提相反，按
+     「机制类断言以实跑为准」纪律执行并已回写 design v4。若回滚旧版 Starlette
+     （append 语义）须同步把注册行调回 CORS 之前。CORS 层自身响应（preflight
+     OPTIONS、CORS 拒绝）流经同一 send_wrapper 同样带头。
 3. ``MuseRequestIdFormatter``——logging.Formatter 子类，``format()`` 内注入
    ``record.request_id``（无请求上下文落 ``-``）后交 ``super().format()``。
 4. ``spawn_with_request_id(fn)``——裸 ``threading.Thread`` 派生助手：contextvars
