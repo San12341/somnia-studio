@@ -167,7 +167,7 @@ describe("email code request", () => {
 			purpose: "login",
 		});
 
-		expect(result).toEqual({ sent: true, expiresInSeconds: 600 });
+		expect(result).toEqual({ sent: true, expiresInSeconds: 600, resendCooldownSeconds: 60 });
 		expect(state.sendAuthEmail).toHaveBeenCalledTimes(1);
 		const mail = state.sendAuthEmail.mock.calls[0][1];
 		expect(mail).toMatchObject({
@@ -198,7 +198,7 @@ describe("email code request", () => {
 		}
 	});
 
-	it("only logs the code when the development echo is enabled in production", async () => {
+	it("never logs or echoes the code in production even when development echo is enabled", async () => {
 		const log = vi.spyOn(console, "log").mockImplementation(() => {});
 
 		const result = await requestEmailCode(createContext({ AUTH_EMAIL_DEV_ECHO: "1", NODE_ENV: "production" }), {
@@ -206,8 +206,8 @@ describe("email code request", () => {
 			purpose: "register",
 		});
 
-		expect(result).toEqual({ sent: true, expiresInSeconds: 600 });
-		expect(log).toHaveBeenCalledWith(expect.stringMatching(/^\[auth\/email\] dev echo register code for new@example\.com: \d{6}$/));
+		expect(result).toEqual({ sent: true, expiresInSeconds: 600, resendCooldownSeconds: 60 });
+		expect(log).not.toHaveBeenCalled();
 		log.mockRestore();
 	});
 

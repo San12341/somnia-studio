@@ -108,6 +108,30 @@ async function bootstrap() {
 		shutdownCleanups.push(() => clearInterval(timer));
 	}
 
+	// 收退款后台任务：到期改态、主动查单与履约发分。每 10 秒一轮，全部事实落库。
+	if (process.env.NODE_ENV !== "test") {
+		const { runCommercialWorker } = await import("./modules/commercial/payments.service");
+		const tick = () => void (async () => {
+			try { await runCommercialWorker(env); } catch (e) { console.error("[commercial-worker] tick failed", e instanceof Error ? e.message : e); }
+			try {
+				const { processNotificationCampaigns } = await import("./modules/commercial/notifications.service");
+				await processNotificationCampaigns({ env } as never, { limitCampaigns: 5, batchesPerCampaign: 10 });
+			} catch (e) { console.error("[notification-worker] tick failed", e instanceof Error ? e.message : e); }
+			try {
+				const { activateDueAnnouncements } = await import("./modules/commercial/announcements.service");
+				await activateDueAnnouncements(env.DB, new Date());
+			} catch (e) { console.error("[announcement-worker] tick failed", e instanceof Error ? e.message : e); }
+			try {
+				const { processMembershipCreditGrants } = await import("./modules/commerce/membership-credit.service");
+				await processMembershipCreditGrants(env.DB, { limit: 200 });
+			} catch (e) { console.error("[membership-worker] tick failed", e instanceof Error ? e.message : e); }
+		})();
+		tick();
+		const commercialTimer = setInterval(tick, 10_000);
+		commercialTimer.unref?.();
+		shutdownCleanups.push(() => clearInterval(commercialTimer));
+	}
+
 	// 悬挂冻结清理：AI 对话计费的 reserve 若因异常未结算/解冻，会把用户积分卡在冻结。每小时扫一次，
 	// 释放超过 30 分钟仍无 deduct/release 的 agents_chat 冻结(30min 远超 10min 的回合上限)；启动后
 	// 先延迟 60s 扫一次，清掉重启前的残留。

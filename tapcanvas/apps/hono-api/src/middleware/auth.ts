@@ -21,6 +21,7 @@ export type AuthPayload = {
 	phone?: string | null;
 	hasPassword?: boolean;
 	role?: string | null;
+	uniqueAdmin?: boolean;
 	guest?: boolean;
 };
 
@@ -184,7 +185,7 @@ export async function authMiddleware(c: AppContext, next: Next) {
 		c.set("auth", {
 			sub: apiKeyRow.owner_id,
 			login: apiKeyRow.owner_id,
-			role: resolveLocalDevRole(c, dbState.role),
+			role: null,
 			hasPassword: dbState.hasPassword,
 		});
 		const billingTeamId = typeof apiKeyRow.billing_team_id === "string"
@@ -218,6 +219,14 @@ export async function authMiddleware(c: AppContext, next: Next) {
 			role: resolveLocalDevRole(c, dbState.role),
 			hasPassword: dbState.hasPassword,
 		};
+		if (dbState.role === "admin") {
+			const admins = await getPrismaClient().users.findMany({ where: { role: "admin", disabled: 0, guest: 0, deleted_at: null }, select: { id: true }, take: 2 });
+			const designated = String(c.env.TAPCANVAS_ADMIN_USER_ID || "tapcanvas_admin");
+			if (admins.length !== 1 || admins[0].id !== resolved.payload.sub || admins[0].id !== designated || resolved.payload.guest) {
+				throw new AppError("管理员身份需要部署侧核定", { status: 403, code: "admin_identity_unverified" });
+			}
+			nextAuth.uniqueAdmin = true;
+		} else nextAuth.role = null;
 		c.set("auth", nextAuth);
 		if (dbState.deletedAt) {
 			return c.json({ error: "Account deleted", code: "user_deleted" }, 403);
@@ -230,7 +239,7 @@ export async function authMiddleware(c: AppContext, next: Next) {
 	if (!dbState) {
 		c.set("auth", {
 			...resolved.payload,
-			role: resolveLocalDevRole(c, resolved.payload.role),
+			role: null,
 		});
 	}
 
@@ -247,7 +256,7 @@ export async function optionalAuthMiddleware(c: AppContext, next: Next) {
 		c.set("userId", resolved.payload.sub);
 		c.set("auth", {
 			...resolved.payload,
-			role: resolveLocalDevRole(c, resolved.payload.role),
+			role: null,
 		});
 	}
 	return next();

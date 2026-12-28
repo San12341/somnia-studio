@@ -24,9 +24,12 @@ export interface MuseProxyStatus {
 
 export interface MuseQuotaInfo {
   found?: boolean
+  source?: string | null
   plan?: string | null
   weekly_reset?: string | null
+  weekly_reset_at?: number | string | null
   weekly_used_pct?: number | null
+  quota_status?: string | null
   extra_used_pct?: number | null
   extra_left?: string | null
   extra_expires?: string | null
@@ -56,10 +59,22 @@ export interface MuseAccount {
   proxy?: MuseProxyConfig | null
   proxy_status?: MuseProxyStatus | null
   quota?: MuseQuotaInfo | null
+  video_enabled?: boolean
   video_24h_count?: number
+  video_24h_sec?: number
+  video_7d_count?: number
+  video_7d_sec?: number
+  video_recovering_24h_sec?: number
+  video_cycle_reset_at?: number | string | null
   video_cooldown_until?: number | string | null
   video_cooldown_left?: number | null
   video_cooldown_reason?: string | null
+  consecutive_failures?: number
+  cooldown_until?: number | string | null
+  cooldown_left?: number | null
+  cooldown_reason?: string | null
+  last_probe_at?: number | string | null
+  probe_result?: string | null
 }
 
 export interface MuseAccountStats {
@@ -109,6 +124,13 @@ export interface MusePoolStatusResponse {
   tasks?: MuseTaskItem[]
   media_count?: number
   browser_running?: boolean
+  transport?: string | null
+  noise_available?: boolean
+  rust_worker?: boolean
+  rust_active_tasks?: number
+  warm_noise_conns?: number
+  max_concurrency?: number
+  browser_fallback_count?: number
   essential_cookies?: string[]
   base_url?: string
   config?: Record<string, unknown>
@@ -277,4 +299,36 @@ export function clearMuseTasks(keep = 0, nodeId?: string) {
     query: nodeQuery(nodeId),
     body: { keep },
   })
+}
+
+// ---------------- Key 管理面（EXP-67，契约 §二/§四.A/§四.B） ----------------
+
+/** GET /apikey 接入信息：仅掩码形态，原始 api_key 不出现在响应（契约 §三）。 */
+export interface MuseApiKeyInfo {
+  api_key_masked: string
+  /** 以下为上游按其 MUSE2API_PUBLIC_BASE 拼接的接入 URL，可为空串；仅核对用。 */
+  base_url?: string
+  models_url?: string
+  media_url?: string
+}
+
+/** POST /apikey/rotate 形态 2（上游 409 条件不成立时）成功响应；形态 1 走 409 错误（契约 §四.B）。 */
+export interface MuseApiKeyRotateResult {
+  ok: boolean
+  api_key_masked: string
+  previous_masked: string
+  notice: string
+}
+
+export function getMuseApiKey() {
+  return apiRequest<MuseApiKeyInfo>(`${PREFIX}/apikey`)
+}
+
+/**
+ * rotate 每次调用产生一次真实轮换（非幂等），调用方必须先二次确认。
+ * 当前部署形态（env+Docker）下上游固定 409：ApiError(status=409, code=muse_pool_rotate_env_managed)，
+ * 展示指引、不重试（契约 §5.3.6）。
+ */
+export function rotateMuseApiKey() {
+  return apiRequest<MuseApiKeyRotateResult>(`${PREFIX}/apikey/rotate`, { method: 'POST' })
 }

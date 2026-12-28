@@ -79,6 +79,11 @@ accountRouter.post("/works/:id/publication", async (c) => {
 	return c.json(await updateWorkPublication(requireUserId(c), c.req.param("id").trim(), parsed.data.published));
 });
 accountRouter.delete("/works/:id", async (c) => c.json(await deleteWork(requireUserId(c), c.req.param("id").trim())));
+accountRouter.post("/works/:id/appeals", async (c) => {
+	const { createModerationAppeal } = await import("../commercial/showcase.service");
+	const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+	return c.json(await createModerationAppeal(c, requireUserId(c), c.req.param("id").trim(), body), 201);
+});
 
 accountRouter.get("/likes", async (c) => {
 	const parsed = ListQuerySchema.safeParse(c.req.query());
@@ -103,6 +108,20 @@ accountRouter.get("/notifications", async (c) => {
 });
 accountRouter.post("/notifications/read-all", async (c) => c.json(await markAllNotificationsRead(requireUserId(c))));
 accountRouter.post("/notifications/:id/read", async (c) => c.json(await markNotificationRead(requireUserId(c), c.req.param("id"))));
+accountRouter.get("/notification-preferences", async (c) => {
+	const { getUserNotificationPreferences } = await import("../commercial/notifications.service");
+	return c.json(await getUserNotificationPreferences(c, requireUserId(c)));
+});
+accountRouter.put("/notification-preferences", async (c) => {
+	const { setUserNotificationPreferences } = await import("../commercial/notifications.service");
+	const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+	return c.json(await setUserNotificationPreferences(c, requireUserId(c), body));
+});
+accountRouter.post("/announcements/:id/dismiss", async (c) => {
+	const { dismissAnnouncement } = await import("../commercial/announcements.service");
+	const body = (await c.req.json().catch(() => ({}))) as { noticeVersion?: number };
+	return c.json(await dismissAnnouncement(c, requireUserId(c), c.req.param("id"), Number(body.noticeVersion)));
+});
 
 accountRouter.get("/sessions", async (c) => c.json({ items: await listUserSessions(requireUserId(c), requireSessionId(c)) }));
 accountRouter.delete("/sessions/:id", async (c) => c.json(await revokeUserSession(requireUserId(c), c.req.param("id"), requireSessionId(c))));

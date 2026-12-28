@@ -36,7 +36,7 @@ export async function sendAuthEmail(
 			textBody: input.text,
 			htmlBody: html,
 		});
-		if (!result.ok) throw new Error(`阿里云邮件发送失败：${result.errorMessage}`);
+		if (!result.ok) throw new Error("邮件提供方未受理");
 		return;
 	}
 	if (channel === "smtp") {
@@ -55,8 +55,7 @@ export async function sendAuthEmail(
 		return;
 	}
 	if (channel === "resend") {
-		const response = await fetchWithHttpDebugLog(
-			c,
+		const response = await fetch(
 			"https://api.resend.com/emails",
 			{
 				method: "POST",
@@ -74,7 +73,6 @@ export async function sendAuthEmail(
 					html,
 				}),
 			},
-			{ tag: "resend:email" },
 		);
 		if (!response.ok) throw new Error(`Resend 邮件发送失败（HTTP ${response.status}）`);
 		return;

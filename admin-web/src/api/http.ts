@@ -50,20 +50,26 @@ export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   query?: Record<string, string | number | boolean | null | undefined>
   body?: unknown
+  headers?: Record<string, string>
   skipRefresh?: boolean
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', query, body, skipRefresh = false } = options
+  const { method = 'GET', query, body, headers: extraHeaders, skipRefresh = false } = options
   const url = resolveUrl(path, query)
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
+    ...(extraHeaders || {}),
   }
   let payload: BodyInit | undefined
   if (body !== undefined) {
-    headers['Content-Type'] = 'application/json'
-    payload = JSON.stringify(body)
+    if (body instanceof FormData) {
+      payload = body
+    } else {
+      headers['Content-Type'] = 'application/json'
+      payload = JSON.stringify(body)
+    }
   }
 
   let res = await fetch(url, {

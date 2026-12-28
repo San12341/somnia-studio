@@ -42,7 +42,21 @@ export function findActiveUserByEmail(email: string) {
 	});
 }
 
-export type EmailCodeRequestResult = { sent: true; expiresInSeconds: number; devCode?: string };
+export type EmailCodeRequestResult = { sent: true; expiresInSeconds: number; resendCooldownSeconds: number; devCode?: string };
+
+function envPositiveInt(value: unknown, fallback: number, min: number, max: number): number {
+	const n = Number(value);
+	return Number.isFinite(n) && n >= min && n <= max ? Math.trunc(n) : fallback;
+}
+
+function codePolicy(c: AppContext) {
+	const ttlSeconds = envPositiveInt(c.env.AUTH_EMAIL_CODE_TTL_SECONDS, EMAIL_CODE_TTL_SECONDS, 60, 1800);
+	const cooldownSeconds = Math.min(ttlSeconds - 1, envPositiveInt(c.env.AUTH_EMAIL_CODE_COOLDOWN_SECONDS, EMAIL_CODE_RESEND_COOLDOWN_SECONDS, 1, 1799));
+	const maxAttempts = envPositiveInt(c.env.AUTH_EMAIL_CODE_MAX_ATTEMPTS, EMAIL_CODE_MAX_ATTEMPTS, 1, 10);
+	const hourlyLimit = envPositiveInt(c.env.AUTH_EMAIL_CODE_HOURLY_LIMIT, 10, 1, 100);
+	const dailyLimit = envPositiveInt(c.env.AUTH_EMAIL_CODE_DAILY_LIMIT, 30, 1, 500);
+	return { ttlSeconds, cooldownSeconds, maxAttempts, hourlyLimit, dailyLimit };
+}
 
 export async function requestEmailCode(
 	c: AppContext,
@@ -59,11 +73,12 @@ export async function requestEmailCode(
 
 	const prisma = getPrismaClient();
 	const now = Date.now();
+	const policy = codePolicy(c);
 	const recent = await prisma.email_login_codes.findFirst({
 		where: {
 			email,
 			purpose,
-			created_at: { gt: new Date(now - EMAIL_CODE_RESEND_COOLDOWN_SECONDS * 1000).toISOString() },
+			created_at: { gt: new Date(now - policy.cooldownSeconds * 1000).toISOString() },
 		},
 		orderBy: { created_at: "desc" },
 		select: { created_at: true },
@@ -71,12 +86,20 @@ export async function requestEmailCode(
 	if (recent) {
 		const retryAfterSeconds = Math.max(
 			1,
-			Math.ceil((Date.parse(recent.created_at) + EMAIL_CODE_RESEND_COOLDOWN_SECONDS * 1000 - now) / 1000),
+			Math.ceil((Date.parse(recent.created_at) + policy.cooldownSeconds * 1000 - now) / 1000),
 		);
 		return c.json(
 			{ error: `发送过于频繁，请 ${retryAfterSeconds} 秒后再试`, code: "email_code_cooldown", retryAfterSeconds },
 			429,
 		);
+	}
+	for (const [windowMs, limit, code] of [[3_600_000, policy.hourlyLimit, "email_code_hourly_limit"], [86_400_000, policy.dailyLimit, "email_code_daily_limit"]] as const) {
+		const counter = (prisma.email_login_codes as unknown as { count?: (args: unknown) => Promise<number> }).count;
+		if (typeof counter !== "function") break;
+		const count = await counter({ where: { email, purpose, created_at: { gt: new Date(now - windowMs).toISOString() } } });
+		if (count >= limit) {
+			return c.json({ error: "验证码发送次数已达上限，请稍后再试", code, retryAfterSeconds: Math.ceil(windowMs / 1000) }, 429);
+		}
 	}
 
 	const config = getConfig(c.env);
@@ -96,7 +119,7 @@ export async function requestEmailCode(
 			purpose,
 			code_salt: salt,
 			code_hash: await sha256Hex(`${salt}:${code}`),
-			expires_at: new Date(now + EMAIL_CODE_TTL_SECONDS * 1000).toISOString(),
+			expires_at: new Date(now + policy.ttlSeconds * 1000).toISOString(),
 			used_at: null,
 			created_at: nowIso,
 			updated_at: nowIso,
@@ -105,7 +128,7 @@ export async function requestEmailCode(
 	});
 
 	if (devEcho) {
-		console.log(`[auth/email] dev echo ${purpose} code for ${email}: ${code}`);
+		// 非生产环境由响应回显 devCode，不写入日志也不真实发信。
 	} else {
 		try {
 			await sendAuthEmail(c, {
@@ -113,14 +136,14 @@ export async function requestEmailCode(
 				...renderAuthCodeEmail({
 					purpose,
 					code,
-					expiresInMinutes: EMAIL_CODE_TTL_SECONDS / 60,
+					expiresInMinutes: policy.ttlSeconds / 60,
 					welcomeCredits: purpose === "register" ? config.registerWelcomeCredits : undefined,
 				}),
 			});
 		} catch (error: unknown) {
 			console.error("[auth/email] send failed", {
 				channel,
-				message: error instanceof Error ? error.message : String(error),
+				code: "mail_delivery_failed",
 			});
 			// 发送失败即作废这条记录，否则冷却期会把用户锁住。
 			await prisma.email_login_codes.update({
@@ -133,7 +156,8 @@ export async function requestEmailCode(
 
 	return {
 		sent: true,
-		expiresInSeconds: EMAIL_CODE_TTL_SECONDS,
+		expiresInSeconds: policy.ttlSeconds,
+		resendCooldownSeconds: policy.cooldownSeconds,
 		...(devEcho && c.env.NODE_ENV !== "production" ? { devCode: code } : {}),
 	};
 }
@@ -152,7 +176,8 @@ export async function consumeEmailCode(
 		orderBy: { created_at: "desc" },
 		select: { id: true, code_salt: true, code_hash: true, expires_at: true, used_at: true, attempts: true },
 	});
-	if (!row || row.used_at || Date.parse(row.expires_at) <= Date.now() || row.attempts >= EMAIL_CODE_MAX_ATTEMPTS) {
+	const policy = codePolicy(c);
+	if (!row || row.used_at || Date.parse(row.expires_at) <= Date.now() || row.attempts >= policy.maxAttempts) {
 		return invalid();
 	}
 	if ((await sha256Hex(`${row.code_salt}:${input.code}`)) !== row.code_hash) {

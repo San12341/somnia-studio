@@ -54,7 +54,10 @@ export async function getMusePricingSnapshot(env: WorkerEnv): Promise<MusePricin
 	for (const model of poolModels) {
 		const modelKey = normalizeBillingModelKey(model.id);
 		if (!modelKey || disabledModelKeys.has(modelKey)) continue;
-		creditsByModelKey.set(modelKey, creditsByModelKey.get(modelKey) ?? DEFAULT_POOL_MODEL_CREDITS);
+		// 未定价模型不生成名义收费；目录只确定可用性。
 	}
+	const available = new Set(poolModels.map(model => normalizeBillingModelKey(model.id)));
+	for (const key of creditsByModelKey.keys()) if (!available.has(key) || disabledModelKeys.has(key)) creditsByModelKey.delete(key);
+	for (const key of specCreditsByModelSpecKey.keys()) if (![...available].some(model => key.startsWith(`${model}:`)) || [...disabledModelKeys].some(model => key.startsWith(`${model}:`))) specCreditsByModelSpecKey.delete(key);
 	return { creditsByModelKey, specCreditsByModelSpecKey, disabledModelKeys };
 }

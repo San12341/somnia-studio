@@ -1,3 +1,12 @@
+import { ordersRouter } from "./modules/commercial/orders.routes";
+import { paymentsRouter } from "./modules/commercial/payments.routes";
+import { commercialBillingRouter } from "./modules/commercial/catalog.routes";
+import { siteRouter, csrfRouter } from "./modules/commercial/settings.routes";
+import { announcementsPublicRouter } from "./modules/commercial/announcements.routes";
+import { billingSubscriptionsRouter } from "./modules/commercial/subscriptions.routes";
+import { applyRuntimeSettings } from "./modules/commercial/settings-runtime";
+import { effective } from "./modules/commercial/settings.service";
+import { commercialAdminRouter } from "./modules/commercial/admin.routes";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { cors } from "hono/cors";
 import { secureHeaders } from "hono/secure-headers";
@@ -101,7 +110,7 @@ export async function createTapCanvasApp(): Promise<OpenAPIHono<AppEnv>> {
 	app.use("*", (c, next) => {
 		// 号池导入和更新可能携带 Cookie 与代理密码，跳过完整 HTTP 日志。
 		const path = c.req.path;
-		const sensitive = path === MUSE_POOL_PROXY_PATH || path.startsWith(`${MUSE_POOL_PROXY_PATH}/`);
+		const sensitive = path === MUSE_POOL_PROXY_PATH || path.startsWith(`${MUSE_POOL_PROXY_PATH}/`) || /^\/(admin\/settings|auth|billing|payments)(\/|$)/.test(path);
 		return sensitive ? next() : httpDebugLoggerMiddleware(c, next);
 	});
 
@@ -146,6 +155,8 @@ export async function createTapCanvasApp(): Promise<OpenAPIHono<AppEnv>> {
 					"X-Trace-ID",
 					"X-Request-ID",
 					"X-Team-Id",
+					"Idempotency-Key",
+					"X-CSRF-Token",
 					"X-Canvas-Conn-Id",
 				],
 				// Expose trace ids and attachment filenames to browser clients.
@@ -310,6 +321,41 @@ export async function createTapCanvasApp(): Promise<OpenAPIHono<AppEnv>> {
 		);
 	});
 
+	// 旧的售分、提权及覆盖入口统一封堵。
+	app.use("*", async (c, next) => {
+		const path = c.req.path;
+		const write = !["GET", "HEAD", "OPTIONS"].includes(c.req.method);
+		const retired = /^\/admin\/users\/[^/]+\/(credits|membership|send-email)/.test(path)
+			|| (c.req.method === "DELETE" && /^\/admin\/users\/[^/]+$/.test(path))
+			|| /^\/commerce\/products\/[^/]+\/entitlement$/.test(path)
+			|| /^\/billing\/model-costs(?:\/|$)/.test(path)
+			|| path === "/admin/account/settings" || path === "/admin/referral/config";
+		if (write && retired) return c.json({ code: "UNIFIED_ENTRY_REQUIRED", message: "请使用统一设置或交易操作入口" }, 409);
+		return next();
+	});
+	app.use("*", async (c, next) => {
+		const path = c.req.path;
+		const staticOrMedia = path === "/" || path === "/docs" || path === "/docs.md"
+			|| path === "/openapi.json" || path === "/openapi.public.json"
+			|| /^\/(health|assets\/local|assets\/muse)(\/|$)/.test(path);
+		if (!staticOrMedia) {
+			await applyRuntimeSettings(c);
+			if (c.req.method === "POST" && ["/public/tasks", "/tasks", "/public/chat"].includes(path)) {
+				const site = await effective(c.env.DB, "site");
+				if (site.values.maintenance) return c.json({ code: "MAINTENANCE", message: site.values.maintenanceMessage }, 503);
+			}
+		}
+		return next();
+	});
+	app.route("/site/announcements", announcementsPublicRouter);
+	app.route("/site", siteRouter);
+	app.route("/billing", csrfRouter);
+	app.route("/billing", commercialBillingRouter);
+	app.route("/billing/orders", ordersRouter);
+	app.route("/billing/subscriptions", billingSubscriptionsRouter);
+	// ZPAY 异步通知独立协议，不经过登录与页面回跳。
+	app.route("/payments", paymentsRouter);
+	app.route("/admin", commercialAdminRouter);
 	// Auth routes
 	app.route("/auth", authRouter);
 	app.route("/account", accountRouter);

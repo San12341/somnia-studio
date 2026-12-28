@@ -1,6 +1,6 @@
 import React from 'react'
 import { ActionIcon, Loader, Menu, Tooltip } from '@mantine/core'
-import { IconBell, IconChevronRight, IconCoins, IconCrown, IconGift, IconKey, IconLogout2, IconPlugConnected, IconRefresh, IconUser, IconUsersGroup } from '@tabler/icons-react'
+import { IconBell, IconChevronRight, IconCoins, IconCrown, IconGift, IconKey, IconLogout2, IconPlugConnected, IconRefresh, IconShoppingBag, IconUser, IconUsersGroup } from '@tabler/icons-react'
 import { useAuth } from '../auth/store'
 import { ManagedImage } from '../domain/resource-runtime/components/ManagedImage'
 import { toast } from '../ui/toast'
@@ -88,6 +88,12 @@ export function PortalAccountMenu({ onRequestLogin }: PortalAccountMenuProps): J
     }),
     [openCenter],
   )
+
+  React.useEffect(() => {
+    const onCreditsChanged = () => void load()
+    window.addEventListener('somnia:credits-changed', onCreditsChanged)
+    return () => window.removeEventListener('somnia:credits-changed', onCreditsChanged)
+  }, [load])
 
   const checkIn = React.useCallback(async () => {
     setCheckingIn(true)
@@ -179,6 +185,7 @@ export function PortalAccountMenu({ onRequestLogin }: PortalAccountMenuProps): J
                 <button className="neo-account-card__command" type="button" onClick={() => openCenter('mcp')}><IconPlugConnected className="neo-account-card__command-icon" size={16} /><span className="neo-account-card__command-label">MCP（作为远程工具）</span></button>
                 <button className="neo-account-card__command" type="button" onClick={() => { setMenuOpen(false); setApiKeyManagementOpen(true) }}><IconKey className="neo-account-card__command-icon" size={16} /><span className="neo-account-card__command-label">密钥管理</span></button>
                 <button className="neo-account-card__command" type="button" disabled={guestRestricted} onClick={() => { setMenuOpen(false); setTeamManagementOpen(true) }}><IconUsersGroup className="neo-account-card__command-icon" size={16} /><span className="neo-account-card__command-label">团队管理</span></button>
+                <button className="neo-account-card__command" type="button" disabled={guestRestricted} onClick={() => openCenter('orders')}><IconShoppingBag className="neo-account-card__command-icon" size={16} /><span className="neo-account-card__command-label">充值 / 会员</span></button>
                 <button className="neo-account-card__command" type="button" disabled={guestRestricted} onClick={() => openCenter('rewards')}><IconGift className="neo-account-card__command-icon" size={16} /><span className="neo-account-card__command-label">赚取积分</span></button>
                 <button className="neo-account-card__command neo-account-card__command--danger" type="button" onClick={() => void logout()}><IconLogout2 className="neo-account-card__command-icon" size={16} /><span className="neo-account-card__command-label">退出登录</span></button>
               </div>

@@ -149,6 +149,7 @@ function AssetPreview({ item, onClose, actions }: Readonly<{
         <div className="asset-preview__meta">
           <span className="asset-preview__tag">{assetLibraryTag(item)}</span>
           <p className="asset-preview__caption" title={caption}>{caption}</p>
+          <span className="asset-preview__hint">媒体链接限时有效，请尽快下载保存</span>
           <time className="asset-preview__time" dateTime={item.createdAt}>{formatDate(item.createdAt)}</time>
         </div>
         <div className="asset-preview__actions">

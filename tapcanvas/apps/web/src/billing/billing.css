@@ -1,0 +1,42 @@
+.billing-view { display: flex; flex-direction: column; gap: 18px; }
+.billing-view__notice { font-size: 13px; }
+.billing-section { display: flex; flex-direction: column; gap: 10px; }
+.billing-group { display: flex; flex-direction: column; gap: 8px; }
+.billing-group__head { margin-top: 2px; }
+.billing-group__title { color: var(--tc-color-text-primary); font-size: 13px; font-weight: 600; }
+.billing-empty { display: flex; min-height: 88px; align-items: center; justify-content: center; color: var(--mantine-color-dimmed); font-size: 12px; background: var(--tc-color-surface-inline); border-radius: 6px; }
+.billing-product-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.billing-product { display: flex; min-height: 148px; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px; color: var(--tc-color-text-primary); background: var(--tc-color-surface-raised); border: 1px solid var(--tc-color-border-subtle); border-radius: 8px; text-align: left; cursor: pointer; transition: border-color 140ms ease, background 140ms ease; }
+.billing-product:hover { border-color: var(--tc-color-border-strong); }
+.billing-product.is-selected { border-color: var(--tc-color-gold); background: color-mix(in srgb, var(--tc-color-gold) 7%, var(--tc-color-surface-raised)); }
+.billing-product:focus-visible { outline: 2px solid var(--tc-color-gold); outline-offset: 2px; }
+.billing-product__head { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 8px; }
+.billing-product__name { overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.billing-product__icon { flex: 0 0 auto; color: var(--tc-color-gold); }
+.billing-product__price { margin-top: 4px; font-size: 20px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.billing-product__meta { color: var(--mantine-color-dimmed); font-size: 11px; }
+.billing-product__benefits { display: flex; flex-direction: column; gap: 2px; margin: 6px 0 0; padding: 0; list-style: none; color: var(--tc-color-text-secondary); font-size: 11px; }
+.billing-method { max-width: 220px; }
+.billing-pay-actions { padding-top: 2px; }
+.billing-checkout { display: flex; flex-direction: column; gap: 12px; padding: 14px; background: var(--tc-color-surface-inline); border: 1px solid var(--tc-color-border-subtle); border-radius: 8px; }
+.billing-checkout__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.billing-checkout__identity { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
+.billing-checkout__name { font-size: 13px; font-weight: 600; }
+.billing-checkout__meta { color: var(--mantine-color-dimmed); font-size: 10px; }
+.billing-checkout__body { display: flex; align-items: center; gap: 18px; }
+.billing-checkout__qr { display: grid; width: 200px; height: 200px; flex: 0 0 200px; place-items: center; overflow: hidden; background: #fff; border-radius: 6px; }
+.billing-checkout__qr img { width: 100%; height: 100%; object-fit: contain; }
+.billing-checkout__qr-empty { color: #333; }
+.billing-checkout__info { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; gap: 10px; }
+.billing-checkout__countdown { font-family: var(--tc-font-mono); font-size: 15px; font-variant-numeric: tabular-nums; }
+.billing-checkout__expired { color: var(--mantine-color-red-5); font-size: 12px; }
+.billing-order-list { display: flex; flex-direction: column; gap: 6px; }
+.billing-order { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 8px 12px; background: var(--tc-color-surface-inline); border: 1px solid transparent; border-radius: 6px; }
+.billing-order.is-selected { border-color: var(--tc-color-border-strong); }
+.billing-order__main { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
+.billing-order__name { overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.billing-order__meta { color: var(--mantine-color-dimmed); font-size: 11px; }
+@media (max-width: 720px) {
+  .billing-checkout__body { align-items: flex-start; flex-direction: column; }
+  .billing-checkout__qr { align-self: center; }
+}

@@ -67,10 +67,34 @@ const cookieHeaderInput = ref('')
 
 const accounts = computed(() => poolStatus.value?.accounts || [])
 
+const runtimeTag = computed<{ type: 'success' | 'info' | 'warning'; text: string }>(() => {
+  const s = poolStatus.value
+  const mode = (s?.transport || '').trim().toLowerCase()
+  if (mode === 'noise') {
+    if (s?.noise_available === false) return { type: 'warning', text: 'Noise 纯协议不可用' }
+    return { type: 'success', text: s?.rust_worker ? 'Noise 纯协议 · Rust' : 'Noise 纯协议' }
+  }
+  if (mode === 'browser') {
+    return s?.browser_running
+      ? { type: 'success', text: 'CDP 浏览器在线' }
+      : { type: 'info', text: 'CDP 浏览器待机' }
+  }
+  if (s?.browser_running) return { type: 'success', text: 'CDP 浏览器在线' }
+  return { type: 'info', text: 'CDP 浏览器待机' }
+})
+
+function hasVideoCooldown(acc: MuseAccount): boolean {
+  return (acc.video_cooldown_left ?? 0) > 0
+}
+
+function hasBreakerCooldown(acc: MuseAccount): boolean {
+  return (acc.cooldown_left ?? 0) > 0
+}
+
 const summary = computed(() => {
   const list = accounts.value
   const s = poolStatus.value?.stats
-  const cooldown = list.filter((a) => (a.video_cooldown_left ?? 0) > 0).length
+  const cooldown = list.filter((a) => hasVideoCooldown(a) || hasBreakerCooldown(a)).length
   return {
     total: s?.total ?? list.length,
     healthy: s?.healthy ?? list.filter((a) => a.enabled && a.ok === true).length,
@@ -83,10 +107,10 @@ const summary = computed(() => {
 const filteredAccounts = computed(() => {
   const q = keyword.value.trim().toLowerCase()
   return accounts.value.filter((acc) => {
-    if (filterStatus.value === 'healthy' && !(acc.enabled && acc.ok === true && !(acc.video_cooldown_left && acc.video_cooldown_left > 0))) {
+    if (filterStatus.value === 'healthy' && !(acc.enabled && acc.ok === true && !hasVideoCooldown(acc) && !hasBreakerCooldown(acc))) {
       return false
     }
-    if (filterStatus.value === 'cooldown' && !(acc.video_cooldown_left && acc.video_cooldown_left > 0)) {
+    if (filterStatus.value === 'cooldown' && !hasVideoCooldown(acc) && !hasBreakerCooldown(acc)) {
       return false
     }
     if (filterStatus.value === 'error' && acc.ok !== false && acc.essential_ok !== false) {
@@ -107,7 +131,8 @@ const filteredAccounts = computed(() => {
 
 function accountStateTag(acc: MuseAccount): { type: 'success' | 'warning' | 'danger' | 'info'; text: string } {
   if (!acc.enabled) return { type: 'info', text: '已停用' }
-  if (acc.video_cooldown_left && acc.video_cooldown_left > 0) return { type: 'warning', text: '视频冷却' }
+  if (hasBreakerCooldown(acc)) return { type: 'warning', text: '熔断冷却' }
+  if (hasVideoCooldown(acc)) return { type: 'warning', text: '视频冷却' }
   if (acc.ok === false || acc.essential_ok === false) return { type: 'danger', text: '异常' }
   if (acc.ok === true) return { type: 'success', text: '可用' }
   return { type: 'info', text: '待检测' }
@@ -366,8 +391,8 @@ onMounted(loadData)
         >
           <el-option v-for="n in nodes" :key="n.id" :label="n.name || n.id" :value="n.id" />
         </el-select>
-        <el-tag :type="poolStatus?.browser_running ? 'success' : 'info'">
-          {{ poolStatus?.browser_running ? 'CDP 浏览器在线' : 'CDP 浏览器待机' }}
+        <el-tag :type="runtimeTag.type">
+          {{ runtimeTag.text }}
         </el-tag>
         <el-tag v-if="keepalive" :type="keepalive.running ? 'warning' : 'info'" effect="plain">
           保活：{{ keepalive.running ? '执行中' : `上次 ${formatDateTime(keepalive.last_run)}` }}
@@ -405,7 +430,7 @@ onMounted(loadData)
         <div class="kpi-card__value" style="color: #10b981">{{ formatNumber(summary.healthy) }}</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-card__label">视频冷却</div>
+        <div class="kpi-card__label">冷却中</div>
         <div class="kpi-card__value" style="color: #f59e0b">{{ formatNumber(summary.cooldown) }}</div>
       </div>
       <div class="kpi-card">
@@ -492,19 +517,59 @@ onMounted(loadData)
                 <div v-if="row.quota.extra_left" class="mono-text" style="color: var(--text-muted)">
                   额外剩余 {{ row.quota.extra_left }}
                 </div>
+                <div v-if="row.quota.weekly_reset_at || row.quota.weekly_reset" class="mono-text" style="color: var(--text-muted)">
+                  重置 {{ row.quota.weekly_reset_at ? formatDateTime(row.quota.weekly_reset_at) : row.quota.weekly_reset }}
+                </div>
               </template>
               <span v-else style="color: var(--text-muted)">—</span>
             </template>
           </el-table-column>
 
-          <el-table-column label="视频冷却" width="120">
+          <el-table-column label="视频冷却" width="132">
             <template #default="{ row }">
               <span v-if="row.video_cooldown_left && row.video_cooldown_left > 0" class="tabular-nums" style="color: #f59e0b; font-weight: 600">
                 {{ formatSecondsLeft(row.video_cooldown_left) }}
               </span>
               <span v-else class="tabular-nums" style="color: var(--text-muted)">
-                24h: {{ row.video_24h_count ?? 0 }}
+                24h: {{ row.video_24h_count ?? 0 }}<template v-if="typeof row.video_24h_sec === 'number'"> · {{ row.video_24h_sec }}s</template>
               </span>
+              <div v-if="typeof row.video_7d_count === 'number'" class="mono-text" style="color: var(--text-muted)">
+                7d: {{ row.video_7d_count }} · {{ row.video_7d_sec ?? 0 }}s
+              </div>
+            </template>
+          </el-table-column>
+
+          <el-table-column label="熔断" width="140">
+            <template #default="{ row }">
+              <template v-if="row.consecutive_failures || hasBreakerCooldown(row) || row.probe_result">
+                <div
+                  v-if="row.cooldown_left && row.cooldown_left > 0"
+                  class="tabular-nums"
+                  style="color: #ef4444; font-weight: 600"
+                >
+                  冷却 {{ formatSecondsLeft(row.cooldown_left) }}
+                </div>
+                <div v-else-if="row.consecutive_failures" class="tabular-nums" style="color: #f59e0b">
+                  连续失败 {{ row.consecutive_failures }}
+                </div>
+                <div
+                  v-if="row.cooldown_reason"
+                  class="mono-text"
+                  style="color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap"
+                  :title="row.cooldown_reason"
+                >
+                  {{ row.cooldown_reason }}
+                </div>
+                <div
+                  v-if="row.probe_result"
+                  class="mono-text"
+                  style="color: var(--text-muted)"
+                  :title="formatDateTime(row.last_probe_at)"
+                >
+                  探针 {{ row.probe_result }}
+                </div>
+              </template>
+              <span v-else style="color: var(--text-muted)">—</span>
             </template>
           </el-table-column>
 
@@ -540,7 +605,7 @@ onMounted(loadData)
                   查额度
                 </el-button>
                 <el-button
-                  v-if="row.video_cooldown_left && row.video_cooldown_left > 0"
+                  v-if="hasVideoCooldown(row) || hasBreakerCooldown(row)"
                   size="small"
                   link
                   type="warning"

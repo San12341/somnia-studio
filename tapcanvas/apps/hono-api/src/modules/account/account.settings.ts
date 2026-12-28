@@ -1,3 +1,4 @@
+import { effective } from "../commercial/settings.service";
 import type { AppContext } from "../../types";
 import { AppError } from "../../middleware/error";
 import { getPrismaClient } from "../../platform/node/prisma";
@@ -22,6 +23,11 @@ export function resolveConfiguredPlatformOwnerId(c: AppContext): string {
 }
 
 export async function readAccountSettings(c: AppContext): Promise<AccountSettingsState> {
+	const [auth, rewards] = await Promise.all([effective(c.env.DB, "auth"), effective(c.env.DB, "rewards")]);
+	if (auth.version || rewards.version) {
+		const settings: AccountSettings = { checkInEnabled: rewards.values.checkInEnabled === true, checkInRewardCredits: Number(rewards.values.checkInCredits), membershipEnabled: rewards.values.membershipEnabled === true, sessionTtlDays: Number(auth.values.sessionTtlDays), maxActiveSessions: Number(auth.values.maxActiveSessions) };
+		return { configured: true, settings, effectiveSessionTtlDays: settings.sessionTtlDays, effectiveMaxActiveSessions: settings.maxActiveSessions };
+	}
 	const ownerId = resolveConfiguredPlatformOwnerId(c);
 	const row = await getPrismaClient().commerce_dictionaries.findUnique({
 		where: {

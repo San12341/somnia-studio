@@ -108,9 +108,8 @@ export const AdminCreditGrantListResponseSchema = z.object({
 export type AdminCreditGrantListResponseDto = z.infer<typeof AdminCreditGrantListResponseSchema>;
 
 export const AdminUpdateUserRequestSchema = z.object({
-	role: z.enum(["admin"]).nullable().optional(),
 	disabled: z.boolean().optional(),
-});
+}).strict();
 
 export const AdminAdjustUserCreditsRequestSchema = z.object({
 	delta: z.number().int().min(-10_000_000).max(10_000_000),

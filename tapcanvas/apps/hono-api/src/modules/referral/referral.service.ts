@@ -1,3 +1,9 @@
+import { effective } from "../commercial/settings.service";
+import { schemas } from "../commercial/settings-schema";
+import { grantTeamCreditsInTransaction } from "../team/team-credit-batch.service";
+import { execute, queryOne } from "../../db/db";
+import type { Prisma } from "@prisma/client";
+type Tx = Prisma.TransactionClient;
 import type { AppContext } from "../../types";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import {
@@ -42,6 +48,79 @@ export async function getOrCreateInviteCode(
 	throw new Error("failed to allocate invite code");
 }
 
+type ReferralRewardConfig = {
+	enabled: boolean; startAt: string; endAt: string; title: string; body: string; ctaText: string; posterUrl: string;
+	antiSelfCheck: boolean; antiSelfWindowDays: number; inviteeExtraCredits: number; referrerRewardCredits: number;
+	dailyLimit: number; totalLimit: number; budgetCredits: number; anomalyFreeze: boolean;
+};
+
+async function readReferralPolicy(c: AppContext): Promise<ReferralRewardConfig | null> {
+	const rewards = await effective(c.env.DB, "rewards");
+	if (rewards.version) {
+		const v = schemas.rewards.parse(rewards.values);
+		return {
+			enabled: v.referralEnabled, startAt: v.referralStartAt, endAt: v.referralEndAt, title: v.referralTitle, body: v.referralBody,
+			ctaText: v.referralCtaText, posterUrl: v.referralPosterUrl, antiSelfCheck: v.referralAntiSelfCheck,
+			antiSelfWindowDays: v.referralAntiSelfWindowDays, inviteeExtraCredits: v.inviteeExtraCredits, referrerRewardCredits: v.referrerRewardCredits,
+			dailyLimit: v.referralDailyLimitPerUser, totalLimit: v.referralTotalLimitPerUser, budgetCredits: v.referralBudgetCredits, anomalyFreeze: v.referralAnomalyFreeze,
+		};
+	}
+	const config = await repo.getReferralConfig(c.env.DB);
+	if (!config) return null;
+	// 兼容未发布 rewards 的旧库；不再使用 1000 分默认值。
+	return {
+		enabled: Boolean(config.enabled), startAt: "", endAt: "", title: config.title, body: config.body, ctaText: config.cta_text,
+		posterUrl: config.image_url || "", antiSelfCheck: Boolean(config.anti_self_check), antiSelfWindowDays: config.anti_self_window_days,
+		inviteeExtraCredits: 0, referrerRewardCredits: 0, dailyLimit: 5, totalLimit: 20, budgetCredits: 0, anomalyFreeze: true,
+	};
+}
+
+function campaignIdFor(policy: ReferralRewardConfig): string {
+	return `referral:${policy.startAt || "legacy"}`;
+}
+
+async function ensureBudget(tx: Tx, campaignId: string, capCredits: number) {
+	await execute(tx, `INSERT INTO reward_budgets(campaign_id,cap_credits,granted_credits) VALUES(?,?,0) ON CONFLICT(campaign_id) DO NOTHING`, [campaignId, capCredits]);
+	return await queryOne<{ campaign_id: string; cap_credits: number; granted_credits: number }>(tx, `SELECT * FROM reward_budgets WHERE campaign_id=? FOR UPDATE`, [campaignId]);
+}
+
+async function recordDenied(db: Tx, eventKey: string, referrerId: string, inviteeId: string, kind: string, reason: string, nowIso: string) {
+	await execute(db, `INSERT INTO referral_grant_log(id,source_topup_ledger_id,referrer_user_id,invitee_user_id,kind,granted_credits,ledger_entry_id,created_at) VALUES(?,?,?,?,?,0,?,?) ON CONFLICT(source_topup_ledger_id,referrer_user_id,kind) DO NOTHING`, [crypto.randomUUID(), `${eventKey}:denied`, referrerId, inviteeId, `${kind}_denied:${reason}`, "", nowIso]).catch(() => undefined);
+}
+
+/** 纯预算判定：并发路径在事务内用 SELECT ... FOR UPDATE 串行化后再调用。 */
+export function budgetAllows(capCredits: number, grantedCredits: number, credits: number): boolean {
+	return credits > 0 && Number(grantedCredits) + Number(credits) <= Number(capCredits);
+}
+
+/** 奖励预算 + 事件去重 + 发放在同一事务；超限记录拒发原因且不回滚注册。 */
+export async function grantBudgetedReferralReward(
+	tx: Tx,
+	input: { campaignId: string; beneficiaryId: string; inviteeId: string; kind: "invitee_extra" | "referrer_reward"; credits: number; eventKey: string; budgetCapCredits: number; inviteeIdForLog?: string },
+): Promise<{ granted: boolean; reason?: string; credits: number }> {
+	if (input.credits <= 0) return { granted: false, credits: 0 };
+	const now = new Date(); const nowIso = now.toISOString();
+	const budget = await ensureBudget(tx, input.campaignId, input.budgetCapCredits);
+	if (!budget) return { granted: false, reason: "budget_missing", credits: 0 };
+	const existing = await queryOne<{ event_key: string }>(tx, `SELECT event_key FROM reward_events WHERE event_key=?`, [input.eventKey]);
+	if (existing) return { granted: false, reason: "duplicate", credits: 0 };
+	if (!budgetAllows(Number(budget.cap_credits), Number(budget.granted_credits), input.credits)) {
+		await recordDenied(tx, input.eventKey, input.beneficiaryId, input.inviteeId, input.kind, "budget_exceeded", nowIso);
+		return { granted: false, reason: "budget_exceeded", credits: 0 };
+	}
+	await tx.$executeRawUnsafe(`UPDATE reward_budgets SET granted_credits=granted_credits+$1 WHERE campaign_id=$2`, input.credits, input.campaignId);
+	await execute(tx, `INSERT INTO reward_events(event_key,campaign_id,beneficiary_id,invitee_id,kind,credits,granted_at) VALUES(?,?,?,?,?,?,?::timestamptz)`, [input.eventKey, input.campaignId, input.beneficiaryId, input.inviteeId, input.kind, input.credits, nowIso]);
+	const teamId = `personal_${input.beneficiaryId}`;
+	const credit = await grantTeamCreditsInTransaction(tx, {
+		teamId, entryType: "topup", amount: input.credits, taskId: input.eventKey, taskKind: `referral_${input.kind}`,
+		actorUserId: input.beneficiaryId, note: JSON.stringify({ kind: "referral", campaignId: input.campaignId, inviteeId: input.inviteeId }),
+		nowIso, sourceType: `referral_${input.kind}`, sourceKey: input.eventKey,
+	});
+	if (!credit.ledgerEntryId) throw new Error(`referral credit ledger missing: ${input.eventKey}`);
+	await execute(tx, `INSERT INTO referral_grant_log(id,source_topup_ledger_id,referrer_user_id,invitee_user_id,kind,granted_credits,ledger_entry_id,created_at) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_topup_ledger_id,referrer_user_id,kind) DO NOTHING`, [crypto.randomUUID(), input.eventKey, input.beneficiaryId, input.inviteeId, input.kind, input.credits, credit.ledgerEntryId, nowIso]);
+	return { granted: true, credits: input.credits };
+}
+
 export async function bindReferrerOnRegister(
 	c: AppContext,
 	userId: string,
@@ -49,6 +128,12 @@ export async function bindReferrerOnRegister(
 	_clientIp: string | null,
 	_fingerprint: string | null,
 ): Promise<void> {
+	const policy = await readReferralPolicy(c);
+	if (!policy || !policy.enabled) return;
+	const now = new Date();
+	if (policy.startAt && Date.parse(policy.startAt) > now.getTime()) return;
+	if (policy.endAt && now.getTime() >= Date.parse(policy.endAt)) return;
+	if (policy.budgetCredits <= 0 && (policy.inviteeExtraCredits > 0 || policy.referrerRewardCredits > 0)) return;
 	if (!refCode || typeof refCode !== "string") return;
 	const trimmed = refCode.trim().toUpperCase();
 	if (!/^[A-HJ-NP-Z2-9]{6}$/.test(trimmed)) return;
@@ -56,54 +141,27 @@ export async function bindReferrerOnRegister(
 	try {
 		const referrer = await repo.findUserByInviteCode(c.env.DB, trimmed);
 		if (!referrer) return;
-		if (referrer.id === userId) return; // self-invite
-
-		const config = await repo.getReferralConfig(c.env.DB);
-		const me = await repo.getUserReferrerInfo(c.env.DB, userId);
-		if (!me) return;
-
-		// Hard block: same phone (same real-world identity)
-		if (
-			config?.anti_self_check &&
-			referrer.phone &&
-			me.phone &&
-			referrer.phone === me.phone
-		) {
-			return;
-		}
-
-		const nowIso = new Date().toISOString();
-		await repo.setUserReferrer(c.env.DB, userId, referrer.id, nowIso);
-
-		// Grant welcome bonus to the invitee (idempotent)
-		const welcomeCredits = Number(config?.invitee_welcome_credits ?? 1000) || 0;
-		if (welcomeCredits > 0 && !(await repo.hasWelcomeBonusBeenGranted(c.env.DB, userId))) {
-			const inviteeTeamId = `personal_${userId}`;
-			const taskId = `referral-welcome:${userId}`;
-			const credit = await topUpTeamCredits(c.env.DB, {
-				teamId: inviteeTeamId,
-				amount: welcomeCredits,
-				actorUserId: userId,
-				note: JSON.stringify({ kind: "welcome_bonus", referrerUserId: referrer.id }),
-				nowIso,
-				entryType: "referral_welcome",
-				taskId,
-				taskKind: "referral_welcome",
-				sourceType: "referral_welcome",
-				sourceKey: taskId,
-			});
-			if (!credit.ledgerEntryId) throw new Error(`referral welcome credit ledger missing: ${taskId}`);
-			await repo.insertGrantLog(c.env.DB, {
-				id: crypto.randomUUID(),
-				source_topup_ledger_id: `welcome_${userId}`,
-				referrer_user_id: referrer.id,
-				invitee_user_id: userId,
-				kind: "welcome_bonus",
-				granted_credits: welcomeCredits,
-				ledger_entry_id: credit.ledgerEntryId,
-				created_at: nowIso,
-			});
-		}
+		if (referrer.id === userId) return;
+		const me = await queryOne<{ id: string; phone: string | null; referrer_user_id: string | null }>(c.env.DB, `SELECT id,phone,referrer_user_id FROM users WHERE id=?`, [userId]);
+		if (!me || me.referrer_user_id) return;
+		if (policy.antiSelfCheck && referrer.phone && me.phone && referrer.phone === me.phone) return;
+		const campaignId = campaignIdFor(policy);
+		const nowIso = now.toISOString();
+		await c.env.DB.$transaction(async tx => {
+			await execute(tx, `UPDATE users SET referrer_user_id=?,referrer_bound_at=?,updated_at=? WHERE id=? AND referrer_user_id IS NULL`, [referrer.id, nowIso, nowIso, userId]);
+			if (policy.inviteeExtraCredits > 0) {
+				await grantBudgetedReferralReward(tx, { campaignId, beneficiaryId: userId, inviteeId: userId, kind: "invitee_extra", credits: policy.inviteeExtraCredits, eventKey: `${campaignId}:invitee:${userId}`, budgetCapCredits: policy.budgetCredits });
+			}
+			if (policy.referrerRewardCredits > 0) {
+				const today = await queryOne<{ n: number }>(tx, `SELECT count(*)::int AS n FROM reward_events WHERE beneficiary_id=? AND kind='referrer_reward' AND (granted_at AT TIME ZONE 'Asia/Shanghai')::date = (now() AT TIME ZONE 'Asia/Shanghai')::date`, [referrer.id]);
+				const total = await queryOne<{ n: number }>(tx, `SELECT count(*)::int AS n FROM reward_events WHERE beneficiary_id=? AND kind='referrer_reward'`, [referrer.id]);
+				if ((today?.n || 0) >= policy.dailyLimit || (total?.n || 0) >= policy.totalLimit) {
+					await recordDenied(tx, `${campaignId}:referrer:${userId}`, referrer.id, userId, "referrer_reward", "user_limit", nowIso);
+				} else {
+					await grantBudgetedReferralReward(tx, { campaignId, beneficiaryId: referrer.id, inviteeId: userId, kind: "referrer_reward", credits: policy.referrerRewardCredits, eventKey: `${campaignId}:referrer:${userId}`, budgetCapCredits: policy.budgetCredits });
+				}
+			}
+		});
 	} catch (err) {
 		console.error("[referral] bindReferrerOnRegister failed", err);
 	}
@@ -116,32 +174,29 @@ export type CampaignPublic = {
 	ctaText: string;
 	imageUrl: string | null;
 	inviteeWelcomeCredits: number;
+	referrerRewardCredits?: number;
+	startsAt?: string | null;
+	endsAt?: string | null;
+	budgetRemainingCredits?: number | null;
 };
 
 export async function getCampaignForPublic(
 	c: AppContext,
 ): Promise<CampaignPublic> {
-	const config = await repo.getReferralConfig(c.env.DB);
-	if (!config) {
-		return {
-			enabled: false,
-			title: "",
-			body: "",
-			ctaText: "",
-			imageUrl: null,
-			inviteeWelcomeCredits: 0,
-		};
+	const policy = await readReferralPolicy(c);
+	if (!policy) {
+		return { enabled: false, title: "", body: "", ctaText: "", imageUrl: null, inviteeWelcomeCredits: 0 };
 	}
-	if (config.enabled && !(config.image_url && config.image_url.trim())) {
-		scheduleEnsureCampaignImage(c);
-	}
+	if (policy.enabled && !policy.posterUrl) scheduleEnsureCampaignImage(c);
+	const now = new Date();
+	const inWindow = (!policy.startAt || Date.parse(policy.startAt) <= now.getTime()) && (!policy.endAt || now.getTime() < Date.parse(policy.endAt));
+	const budget = await queryOne<{ cap_credits: number; granted_credits: number }>(c.env.DB, `SELECT cap_credits,granted_credits FROM reward_budgets WHERE campaign_id=?`, [campaignIdFor(policy)]).catch(() => null);
 	return {
-		enabled: !!config.enabled,
-		title: config.title,
-		body: config.body,
-		ctaText: config.cta_text,
-		imageUrl: config.image_url,
-		inviteeWelcomeCredits: config.invitee_welcome_credits,
+		enabled: policy.enabled && inWindow && (!policy.startAt || Boolean(policy.endAt)),
+		title: policy.title, body: policy.body, ctaText: policy.ctaText, imageUrl: policy.posterUrl || null,
+		inviteeWelcomeCredits: policy.inviteeExtraCredits, referrerRewardCredits: policy.referrerRewardCredits,
+		startsAt: policy.startAt || null, endsAt: policy.endAt || null,
+		budgetRemainingCredits: budget ? Math.max(0, Number(budget.cap_credits) - Number(budget.granted_credits)) : null,
 	};
 }
 

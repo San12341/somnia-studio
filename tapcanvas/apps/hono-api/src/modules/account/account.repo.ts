@@ -118,6 +118,7 @@ export async function listNotificationRows(
 	return getPrismaClient().user_notifications.findMany({
 		where: {
 			user_id: userId,
+			revoked_at: null,
 			...(filter === "unread" ? { read_at: null } : {}),
 			...(filter === "read" ? { read_at: { not: null } } : {}),
 		},

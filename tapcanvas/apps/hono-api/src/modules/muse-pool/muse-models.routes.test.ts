@@ -4,8 +4,11 @@ import { signJwtHS256 } from "../../jwt";
 import type { PrismaClient, WorkerEnv } from "../../types";
 
 const db = vi.hoisted(() => ({
-	users: { findUnique: vi.fn() },
+	users: { findUnique: vi.fn(), findMany: vi.fn(async () => [{ id: "operator" }]), update: vi.fn() },
 	auth_sessions: { findUnique: vi.fn(), updateMany: vi.fn() },
+	api_keys: { findUnique: vi.fn(async () => null), findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+	$queryRawUnsafe: vi.fn(async () => []),
+	$executeRawUnsafe: vi.fn(async () => 0),
 }));
 vi.mock("../../platform/node/prisma", async (importOriginal) => ({
 	...await importOriginal<typeof import("../../platform/node/prisma")>(),
@@ -29,6 +32,7 @@ vi.mock("./muse-models.service", async (importOriginal) => ({
 const env: WorkerEnv = {
 	JWT_SECRET: "fixture-session-signing-secret",
 	DB: db as unknown as PrismaClient,
+	TAPCANVAS_ADMIN_USER_ID: "operator",
 };
 
 const videoRow = {

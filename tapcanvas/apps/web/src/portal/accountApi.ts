@@ -248,3 +248,25 @@ export const listAccountSessions = (): Promise<{ items: AccountSession[] }> => a
 export const revokeAccountSession = (id: string): Promise<{ id: string; revokedAt: string; current: boolean }> =>
   accountRequest(`/account/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
 export const logoutAccount = (): Promise<{ revoked: boolean }> => accountRequest('/account/logout', { method: 'POST' })
+
+export type SiteAnnouncement = {
+  id: string; version: number; positionKey: string; audience: string; title: string; html: string;
+  button: { label: string; url: string } | null; startAt: string; endAt: string; priority: number; sortWeight: number;
+  dismissPolicy: string; noticeVersion: number; publishedAt: string | null; dismissed: boolean; dismissedUntil: string | null;
+}
+
+export type SiteAnnouncementsResponse = { items: SiteAnnouncement[]; serverTime: string; nextChangeAt: string | null }
+
+export const listSiteAnnouncements = (position?: string): Promise<SiteAnnouncementsResponse> =>
+  accountRequest(`/site/announcements${position ? `?position=${encodeURIComponent(position)}` : ''}`)
+
+export const dismissAccountAnnouncement = (id: string, noticeVersion: number): Promise<{ announcementId: string; dismissedAt: string; untilAt: string | null }> =>
+  accountRequest(`/account/announcements/${encodeURIComponent(id)}/dismiss`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ noticeVersion }) })
+
+export const recordSiteAnnouncementEvent = (id: string, payload: { version: number; kind: 'view' | 'click'; eventId: string }): Promise<{ accepted: boolean }> =>
+  accountRequest(`/site/announcements/${encodeURIComponent(id)}/events`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+
+export type NotificationPreferences = { promoEnabled: boolean; quietStart: string | null; quietEnd: string | null; timezone: string }
+export const getAccountNotificationPreferences = (): Promise<NotificationPreferences> => accountRequest('/account/notification-preferences')
+export const updateAccountNotificationPreferences = (payload: Partial<NotificationPreferences>): Promise<NotificationPreferences> =>
+  accountRequest('/account/notification-preferences', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })

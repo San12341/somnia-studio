@@ -391,7 +391,7 @@ export async function listNotifications(
 ) {
 	const rows = await listNotificationRows(userId, filter, cursor, limit);
 	const page = pageResult(rows, limit, (row) => row.id);
-	const unreadCount = await getPrismaClient().user_notifications.count({ where: { user_id: userId, read_at: null } });
+	const unreadCount = await getPrismaClient().user_notifications.count({ where: { user_id: userId, read_at: null, revoked_at: null } });
 	return {
 		unreadCount,
 		...page,
@@ -411,12 +411,17 @@ export async function listNotifications(
 export async function markNotificationRead(userId: string, notificationId: string) {
 	const nowIso = new Date().toISOString();
 	const result = await getPrismaClient().user_notifications.updateMany({
-		where: { id: notificationId, user_id: userId, read_at: null },
+		where: { id: notificationId, user_id: userId, read_at: null, revoked_at: null },
 		data: { read_at: nowIso },
 	});
-	if (result.count > 0) return { id: notificationId, readAt: nowIso, updated: true };
+	if (result.count > 0) {
+		const row = await getPrismaClient().user_notifications.findFirst({ where: { id: notificationId, user_id: userId }, select: { campaign_id: true } });
+		if (row?.campaign_id) await getPrismaClient().$executeRawUnsafe(`UPDATE notification_recipients SET read_at=$1 WHERE campaign_id=$2 AND user_id=$3 AND read_at IS NULL AND revoked_at IS NULL`, nowIso, row.campaign_id, userId).catch(() => undefined);
+		return { id: notificationId, readAt: nowIso, updated: true };
+	}
 	const exists = await getPrismaClient().user_notifications.findFirst({ where: { id: notificationId, user_id: userId } });
 	if (!exists) throw new AppError("消息不存在", { status: 404, code: "notification_not_found" });
+	if (exists.revoked_at) throw new AppError("消息已撤回", { status: 404, code: "notification_revoked" });
 	if (!exists.read_at) {
 		throw new AppError("消息已读状态发生并发冲突", { status: 409, code: "notification_read_conflict" });
 	}
@@ -425,10 +430,13 @@ export async function markNotificationRead(userId: string, notificationId: strin
 
 export async function markAllNotificationsRead(userId: string) {
 	const readAt = new Date().toISOString();
+	const live = await getPrismaClient().user_notifications.findMany({ where: { user_id: userId, read_at: null, revoked_at: null }, select: { id: true, campaign_id: true }, take: 5000 });
 	const result = await getPrismaClient().user_notifications.updateMany({
-		where: { user_id: userId, read_at: null },
+		where: { user_id: userId, read_at: null, revoked_at: null },
 		data: { read_at: readAt },
 	});
+	const campaignIds = [...new Set(live.map(row => row.campaign_id).filter(Boolean))] as string[];
+	if (campaignIds.length) await getPrismaClient().$executeRawUnsafe(`UPDATE notification_recipients SET read_at=$1 WHERE user_id=$2 AND campaign_id = ANY($3::text[]) AND read_at IS NULL AND revoked_at IS NULL`, readAt, userId, `{${campaignIds.join(",")}}`).catch(() => undefined);
 	return { updatedCount: result.count, readAt };
 }
 
@@ -436,7 +444,7 @@ export async function getOverview(c: AppContext, userId: string, auth: unknown) 
 	const [profile, team, unreadCount, subscription, settings] = await Promise.all([
 		getProfile(userId),
 		personalTeam(c, userId),
-		getPrismaClient().user_notifications.count({ where: { user_id: userId, read_at: null } }),
+		getPrismaClient().user_notifications.count({ where: { user_id: userId, read_at: null, revoked_at: null } }),
 		getPrismaClient().subscriptions.findFirst({
 			where: { owner_id: userId, status: "active", monthly_credits: { gt: 0 }, start_at: { lte: new Date().toISOString() }, end_at: { gt: new Date().toISOString() } },
 			orderBy: { end_at: "desc" },
@@ -494,30 +502,8 @@ export async function createAdminNotifications(
 		metadata?: Record<string, unknown> | null;
 	},
 ) {
-	void c;
-	const users = input.audience === "all"
-		? await getPrismaClient().users.findMany({ where: { disabled: 0, deleted_at: null, guest: 0 }, select: { id: true }, take: 10_001 })
-		: await getPrismaClient().users.findMany({ where: { id: { in: input.userIds ?? [] }, disabled: 0, deleted_at: null }, select: { id: true } });
-	if (users.length > 10_000) {
-		throw new AppError("单次全站消息超过 10000 人，请分批发送", { status: 413, code: "notification_audience_too_large" });
-	}
-	if (input.audience === "users" && users.length !== new Set(input.userIds ?? []).size) {
-		throw new AppError("部分接收用户不存在或不可用", { status: 409, code: "notification_recipient_invalid" });
-	}
-	const createdAt = new Date().toISOString();
-	await getPrismaClient().user_notifications.createMany({
-		data: users.map((user) => ({
-			id: crypto.randomUUID(),
-			user_id: user.id,
-			type: input.type,
-			title: input.title,
-			body: input.body,
-			action_url: input.actionUrl ?? null,
-			metadata_json: input.metadata ? JSON.stringify(input.metadata) : null,
-			created_at: createdAt,
-		})),
-	});
-	return { createdCount: users.length, createdAt };
+	const { legacySendNotification } = await import("../commercial/notifications.service");
+	return legacySendNotification(c, input);
 }
 
 export async function listUserSessions(userId: string, currentSessionId: string) {

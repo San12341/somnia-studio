@@ -13,10 +13,18 @@ import {
 } from "../src/modules/task/async-image.processor";
 import { QUEUE_NAMES } from "../src/modules/task/queues";
 import { assertTaskPersistenceIntegrity } from "../src/modules/task/task-persistence-integrity";
+import { createWorkerSettingsRefresher } from "../src/modules/commercial/settings-runtime";
 
 setGlobalDispatcher(new Agent({ headersTimeout: 0, bodyTimeout: 0, connectTimeout: 30_000 }));
 
 const ASYNC_IMAGE_DISPATCH_SWEEP_INTERVAL_MS = 10_000;
+
+// 异步中转后单个任务只做短轮询，可提高并发；环境变量可覆盖。
+function readWorkerConcurrency(): number {
+	const raw = Number(process.env.ASYNC_IMAGE_WORKER_CONCURRENCY);
+	if (!Number.isFinite(raw) || raw <= 0) return 4;
+	return Math.max(1, Math.min(16, Math.floor(raw)));
+}
 
 function createAsyncImageWorkerEnv(): WorkerEnv {
 	if (!String(process.env.DATABASE_URL ?? "").trim()) {
@@ -35,6 +43,8 @@ function createAsyncImageWorkerEnv(): WorkerEnv {
 async function main(): Promise<void> {
 	loadLocalEnvFiles();
 	const env = createAsyncImageWorkerEnv();
+	const refreshRuntimeSettings = createWorkerSettingsRefresher(env);
+	await refreshRuntimeSettings();
 	await env.DB.$queryRaw`SELECT 1`;
 	await assertTaskPersistenceIntegrity(env.DB);
 	const redisUrl = String(process.env.REDIS_URL ?? "redis://127.0.0.1:6379").trim();
@@ -43,10 +53,11 @@ async function main(): Promise<void> {
 		QUEUE_NAMES.asyncImage,
 		async (job) => {
 			if (job.name !== "async-image") throw new Error(`unknown async image job: ${job.name}`);
+			await refreshRuntimeSettings();
 			await processAsyncImageTask(env, job.data);
 			console.log("[async-image-worker] job completed", JSON.stringify({ taskId: job.data.taskId }));
 		},
-		{ connection, concurrency: 2, maxStalledCount: 0 },
+		{ connection, concurrency: readWorkerConcurrency(), maxStalledCount: 0 },
 	);
 
 	worker.on("failed", (job, error) => {
@@ -55,12 +66,14 @@ async function main(): Promise<void> {
 			message: error.message,
 		});
 		if (job) {
-			void markAsyncImageQueueJobFailed(env, job.data, error).catch((markError: unknown) => {
-				console.error(
-					"[async-image-worker] failed to persist terminal failure",
-					markError instanceof Error ? markError.message : String(markError),
-				);
-			});
+			void refreshRuntimeSettings()
+				.then(() => markAsyncImageQueueJobFailed(env, job.data, error))
+				.catch((markError: unknown) => {
+					console.error(
+						"[async-image-worker] failed to persist terminal failure",
+						markError instanceof Error ? markError.message : String(markError),
+					);
+				});
 		}
 	});
 	worker.on("error", (error) => console.error("[async-image-worker] worker error", error.message));
@@ -70,6 +83,7 @@ async function main(): Promise<void> {
 		if (sweepRunning) return;
 		sweepRunning = true;
 		try {
+			await refreshRuntimeSettings();
 			const result = await sweepAsyncImageDispatches({ env });
 			if (result.scanned > 0 || result.recoveredClaims > 0 || result.failed > 0 || result.invalid > 0) {
 				console.log("[async-image-worker] durable dispatch sweep", JSON.stringify(result));

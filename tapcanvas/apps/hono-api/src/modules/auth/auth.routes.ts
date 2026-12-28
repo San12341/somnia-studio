@@ -29,6 +29,7 @@ import { attachAuthCookies, clearAuthCookies } from "./auth.cookies";
 import { refreshBrowserAuthSession } from "./auth-token.service";
 import { AppError } from "../../middleware/error";
 import { isPasswordRegistrationEnabled, registerEmailAccount } from "./auth.registration";
+import { isEmailLoginEnabled, isPasswordLoginEnabled, isPasswordResetEnabled } from "./auth-switches";
 import { loginWithEmailCode, requestEmailCode, resetPasswordWithEmailCode } from "./auth.email-code";
 import { resolveEmailChannel } from "./email-channel";
 import { isWechatOfficialEnabled } from "./wechat-official.service";
@@ -49,10 +50,10 @@ function readAuthProviders(c: AppContext) {
 	const config = getConfig(c.env);
 	const emailReady = Boolean(resolveEmailChannel(config)) || config.authEmailDevEcho;
 	return {
-		passwordLogin: true,
+		passwordLogin: isPasswordLoginEnabled(c.env),
 		emailRegistration: isPasswordRegistrationEnabled(c.env) && emailReady,
-		emailCodeLogin: emailReady,
-		passwordReset: emailReady,
+		emailCodeLogin: isEmailLoginEnabled(c.env) && emailReady,
+		passwordReset: isPasswordResetEnabled(c.env) && emailReady,
 		wechatOfficial: isWechatOfficialEnabled(c.env),
 		github: Boolean(config.githubClientId && config.githubClientSecret),
 		welcomeCredits: config.registerWelcomeCredits,
@@ -227,6 +228,12 @@ const sendEmailCode = async (c: AppContext): Promise<Response> => {
 	if (parsed.data.purpose === "register" && !isPasswordRegistrationEnabled(c.env)) {
 		return c.json({ error: "当前未开放注册，请联系管理员", code: "registration_disabled" }, 403);
 	}
+	if (parsed.data.purpose === "login" && !isEmailLoginEnabled(c.env)) {
+		return c.json({ error: "当前未开放验证码登录，请联系管理员", code: "email_login_disabled" }, 403);
+	}
+	if (parsed.data.purpose === "reset_password" && !isPasswordResetEnabled(c.env)) {
+		return c.json({ error: "当前未开放找回密码，请联系管理员", code: "password_reset_disabled" }, 403);
+	}
 	const result = await requestEmailCode(c, parsed.data);
 	return result instanceof Response ? result : c.json(result);
 };
@@ -234,6 +241,9 @@ authRouter.post("/email/code", authBodyLimit, sendEmailCode);
 authRouter.post("/email/request", authBodyLimit, sendEmailCode);
 
 authRouter.post("/email/verify", authBodyLimit, async (c) => {
+	if (!isEmailLoginEnabled(c.env)) {
+		return c.json({ error: "当前未开放验证码登录，请联系管理员", code: "email_login_disabled" }, 403);
+	}
 	const body: unknown = await c.req.json().catch(() => null);
 	const parsed = EmailCodeVerifySchema.safeParse(body);
 	if (!parsed.success) return validationError(c, parsed.error);
@@ -275,6 +285,9 @@ authRouter.post("/register", authBodyLimit, async (c) => {
 });
 
 authRouter.post("/password/reset", authBodyLimit, async (c) => {
+	if (!isPasswordResetEnabled(c.env)) {
+		return c.json({ error: "当前未开放找回密码，请联系管理员", code: "password_reset_disabled" }, 403);
+	}
 	const body: unknown = await c.req.json().catch(() => null);
 	const parsed = PasswordResetRequestSchema.safeParse(body);
 	if (!parsed.success) return validationError(c, parsed.error);
@@ -295,6 +308,9 @@ function rejectLoginRequest(c: AppContext, body: unknown): Response {
 }
 
 authRouter.post("/login", async (c) => {
+	if (!isPasswordLoginEnabled(c.env)) {
+		return c.json({ success: false, error: "当前未开放密码登录，请联系管理员", code: "password_login_disabled" }, 403);
+	}
 	const body = (await c.req.json().catch(() => ({}))) ?? {};
 	const parsed = CredentialLoginRequestSchema.safeParse(body);
 	if (!parsed.success) return rejectLoginRequest(c, body);

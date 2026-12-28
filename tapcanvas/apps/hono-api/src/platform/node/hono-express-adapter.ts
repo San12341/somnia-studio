@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { Readable } from "node:stream";
 
 type HonoLike = {
@@ -5,6 +6,7 @@ type HonoLike = {
 };
 
 type ExpressLikeRequest = {
+	socket?: { remoteAddress?: string };
 	headers?: Record<string, string | string[] | undefined>;
 	protocol?: string;
 	originalUrl?: string;
@@ -43,6 +45,12 @@ function buildRequestFromExpress(req: ExpressLikeRequest): Request {
 		headers.set(key, String(value));
 	}
 
+	headers.delete("x-somnia-socket-peer");
+	const peer = (req.socket?.remoteAddress || "").replace(/^::ffff:/, "");
+	const proxies = String(process.env.TRUSTED_PROXY_IPS || "").split(",");
+	const forwarded = headers.get("x-real-ip") || "";
+	const client = proxies.includes(peer) ? forwarded : peer;
+	if (isIP(client)) headers.set("x-somnia-socket-peer", client);
 	const method = String(req.method || "GET").toUpperCase();
 	const hasBody = !(method === "GET" || method === "HEAD");
 	const body = hasBody ? Readable.toWeb(req as never) : undefined;

@@ -4,7 +4,6 @@ import { Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   adjustAdminUserCredits,
-  deleteAdminUser,
   fetchAdminUserCredits,
   fetchAdminUserCreditsLedger,
   fetchAdminUserTaskLog,
@@ -105,16 +104,6 @@ async function loadMembershipProducts() {
   }
 }
 
-async function handleToggleRole(row: AdminUserDto) {
-  const nextRole = row.role === 'admin' ? null : 'admin'
-  try {
-    await updateAdminUser(row.id, { role: nextRole })
-    ElMessage.success(nextRole === 'admin' ? '已设为管理员' : '已取消管理员')
-    await loadUsers()
-  } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '更新角色失败')
-  }
-}
 
 async function handleToggleDisabled(row: AdminUserDto) {
   try {
@@ -126,16 +115,6 @@ async function handleToggleDisabled(row: AdminUserDto) {
   }
 }
 
-async function handleDeleteUser(row: AdminUserDto) {
-  await ElMessageBox.confirm(`确认删除用户「${row.login}」？`, '删除用户', { type: 'warning' })
-  try {
-    await deleteAdminUser(row.id)
-    ElMessage.success('用户已删除')
-    await loadUsers()
-  } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '删除失败')
-  }
-}
 
 function openCreditDialog(row: AdminUserDto) {
   creditTarget.value = row
@@ -377,14 +356,8 @@ onMounted(() => {
                       <el-button link size="small">更多</el-button>
                       <template #dropdown>
                         <el-dropdown-menu>
-                          <el-dropdown-item @click="handleToggleRole(row)">
-                            {{ row.role === 'admin' ? '撤销管理员' : '设为管理员' }}
-                          </el-dropdown-item>
                           <el-dropdown-item @click="handleToggleDisabled(row)">
                             {{ row.disabled ? '启用账号' : '禁用账号' }}
-                          </el-dropdown-item>
-                          <el-dropdown-item divided @click="handleDeleteUser(row)">
-                            <span style="color: #ef4444">删除用户</span>
                           </el-dropdown-item>
                         </el-dropdown-menu>
                       </template>

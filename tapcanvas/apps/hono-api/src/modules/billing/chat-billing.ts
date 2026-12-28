@@ -8,6 +8,7 @@ import {
 import { tryReleaseTeamCreditsOnce, findDanglingChatReservations } from "../team/team.repo";
 import { normalizeBillingModelKey } from "./billing.models";
 import { getMusePricingSnapshot } from "./muse-pricing";
+import { assertCapabilityEnabled, isCapabilityBillingEnabled } from "./capability-switches";
 
 const CHAT_BILLING_TASK_KIND = "agents_chat";
 const CHAT_BILLING_VENDOR = "muse_pool";
@@ -28,7 +29,7 @@ function readEnvNumber(env: WorkerEnv, key: string, fallback: number): number {
 
 /** kill-switch：默认开启；TAP_CHAT_BILLING_ENABLED=false 时关闭(对话不计费，逐字回到旧行为)。 */
 export function isChatBillingEnabled(env: WorkerEnv): boolean {
-	return readEnvString(env, "TAP_CHAT_BILLING_ENABLED").toLowerCase() !== "false";
+	return isCapabilityBillingEnabled(env, "chat");
 }
 
 /** AI 对话的优先冻结额度；余额不足目标值时会原子冻结全部可用余额。 */
@@ -43,8 +44,9 @@ export type ChatBillingHandle = {
 	/** Same logical effect identity used by continuation settlement markers. */
 	effectId: string;
 	reservationTaskId: string;
-	/** 实际冻结的积分额。读不到模型单价时按此精确结算（绝不用 MAX 之类的哨兵——会溢出 INTEGER 列）。 */
+	/** 实际冻结的积分额，结算只使用派发前锁价。 */
 	reservedCredits: number;
+	lockedCredits?: number;
 	modelKey: string | null;
 };
 
@@ -58,6 +60,7 @@ export async function beginChatBilling(
 		allowExistingReservation?: boolean;
 	},
 ): Promise<ChatBillingHandle | null> {
+	assertCapabilityEnabled(c.env, "chat");
 	if (!isChatBillingEnabled(c.env)) return null;
 	const effectId = input.effectId.trim();
 	if (!effectId) {
@@ -66,9 +69,14 @@ export async function beginChatBilling(
 			code: "chat_billing_effect_id_required",
 		});
 	}
+	if (effectId.startsWith("refund:")) throw new AppError("保留任务前缀不可用于创作", { status: 400, code: "reserved_task_id" });
+	const modelKey = normalizeBillingModelKey(input.modelKey);
+	const snapshot = await getMusePricingSnapshot(c.env);
+	const lockedCredits = snapshot.creditsByModelKey.get(modelKey);
+	if (!lockedCredits || snapshot.disabledModelKeys.has(modelKey)) throw new AppError("模型未配置有效价格", { status: 503, code: "model_pricing_unavailable" });
 	const reservation = await requireSufficientTeamCredits(c, userId, {
-		required: chatReservationTargetCredits(c.env),
-		minimumRequired: 1,
+		required: lockedCredits,
+		minimumRequired: lockedCredits,
 		reservationTaskId: effectId,
 		taskKind: CHAT_BILLING_TASK_KIND,
 		vendor: CHAT_BILLING_VENDOR,
@@ -80,13 +88,14 @@ export async function beginChatBilling(
 		effectId,
 		reservationTaskId: reservation.reservationTaskId,
 		reservedCredits: reservation.amount,
+		lockedCredits,
 		modelKey: input.modelKey,
 	};
 }
 
 /**
  * 对话成功结束：号池不回报 token 用量，按模型积分单价结算并释放多冻部分。
- * 取不到单价（模型未定价或号池不可用）时按冻结额结算，宁可多收不少收。
+ * 结算不重新读取当前价格，也不按冻结上限收费。
  */
 export async function settleChatBilling(
 	c: AppContext,
@@ -94,15 +103,10 @@ export async function settleChatBilling(
 	handle: ChatBillingHandle | null,
 ): Promise<void> {
 	if (!handle) return;
-	let amount: number = handle.reservedCredits;
-	const modelKey = normalizeBillingModelKey(handle.modelKey);
-	if (modelKey) {
-		try {
-			const credits = (await getMusePricingSnapshot(c.env)).creditsByModelKey.get(modelKey);
-			if (credits !== undefined) amount = credits;
-		} catch (err) {
-			console.warn("[chat-billing] price lookup failed; settling reserved estimate", err);
-		}
+	const amount = handle.lockedCredits;
+	if (!Number.isSafeInteger(amount) || !amount || amount > handle.reservedCredits) {
+		await releaseChatBilling(c, userId, handle);
+		throw new AppError("缺少有效锁价，已释放冻结", { status: 409, code: "chat_quote_missing" });
 	}
 	try {
 		await settleTeamCreditsOnSuccess(c, userId, {

@@ -71,4 +71,38 @@ describe("generation asset hosting reuse", () => {
 		expect(mocks.createAssetRow).not.toHaveBeenCalled();
 		expect(mocks.updateAssetDataRow).not.toHaveBeenCalled();
 	});
+
+	it("keeps the same-origin Muse media proxy URL without uploading when no object storage is configured", async () => {
+		mocks.findGeneratedAssetBySourceUrl.mockResolvedValue(null);
+		mocks.createAssetRow.mockResolvedValue({ id: "asset-proxy" });
+		const fetchSpy = vi.fn();
+		vi.stubGlobal("fetch", fetchSpy);
+		try {
+			const result = await hostTaskAssetsInWorker({
+				c: context(),
+				userId: "user-1",
+				assets: [{
+					type: "video",
+					url: "http://localhost:8788/assets/muse/clip123.mp4",
+					thumbnailUrl: "http://localhost:8788/assets/muse/clip123.mp4/thumbnail",
+				}],
+				meta: { taskId: "task-proxy" },
+			});
+			expect(fetchSpy).not.toHaveBeenCalled();
+			expect(result).toEqual([{
+				type: "video",
+				url: "http://localhost:8788/assets/muse/clip123.mp4",
+				thumbnailUrl: "http://localhost:8788/assets/muse/clip123.mp4/thumbnail",
+				assetId: "asset-proxy",
+			}]);
+			expect(mocks.createAssetRow).toHaveBeenCalledWith(
+				expect.anything(),
+				"user-1",
+				expect.objectContaining({ data: expect.objectContaining({ url: "http://localhost:8788/assets/muse/clip123.mp4", kind: "generation" }) }),
+				expect.any(String),
+			);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
 });

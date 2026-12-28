@@ -19,8 +19,9 @@ import {
 	type TaskRequestDto,
 	TaskStatusSchema,
 } from "./task.schemas";
-import { emitTaskProgress } from "./task.progress";
+import { buildTaskProgressSnapshot, emitTaskProgress } from "./task.progress";
 import { hostTaskAssetsInWorker } from "../asset/asset.hosting";
+import { isMuseMediaProxyUrl, museProxyThumbnailUrl, resolveMusePoolClientMediaUrl } from "../asset/muse-media-proxy";
 import { resolvePublicAssetBaseUrl } from "../asset/asset.publicBase";
 import {
 	ModelCatalogImageOptionsSchema,
@@ -53,6 +54,7 @@ import {
 	settleTeamCreditsOnSuccess,
 } from "../team/team.service";
 import { resolveTeamCreditsCostForTask } from "../billing/billing.service";
+import { assertCapabilityEnabled, capabilityForTaskKind, isCapabilityBillingEnabled } from "../billing/capability-switches";
 import { setTraceStage } from "../../trace";
 import { upsertVendorTaskRefWithWarn } from "./task.stored-task-utils";
 import {
@@ -137,9 +139,26 @@ async function readStoredGenerationAssetContext(
 function isHostedTaskAssetUrl(c: AppContext, url: string): boolean {
 	const trimmed = url.trim();
 	if (!trimmed) return false;
+	if (isMuseMediaProxyUrl(c, trimmed)) return true;
 	const publicBase = resolvePublicAssetBaseUrl(c).trim().replace(/\/+$/, "");
 	if (publicBase) return trimmed.startsWith(`${publicBase}/`);
 	return /^\/?gen\//.test(trimmed);
+}
+
+function resolveMuseTaskMediaUrl(c: AppContext, relay: MusePoolRelay, url: string): string {
+	return resolveMusePoolClientMediaUrl(c, resolveMusePoolMediaUrl(relay, url));
+}
+
+function attachMuseVideoProxyThumbnail(
+	c: AppContext,
+	assets: Array<ReturnType<typeof TaskAssetSchema.parse>>,
+): Array<ReturnType<typeof TaskAssetSchema.parse>> {
+	return assets.map(asset => {
+		if (asset.type !== "video" || asset.thumbnailUrl) return asset;
+		if (!isMuseMediaProxyUrl(c, asset.url)) return asset;
+		const thumbnailUrl = museProxyThumbnailUrl(asset.url);
+		return thumbnailUrl ? TaskAssetSchema.parse({ ...asset, thumbnailUrl }) : asset;
+	});
 }
 
 export async function hostTaskAssetsSynchronously(options: {
@@ -1224,6 +1243,51 @@ export function extractMuseVideoAssets(
 	);
 }
 
+// 号池视频按「目录分辨率 + 时长」推导规格键（video:720p:15s）；未配置规格价时由 billing 回落基础价。
+function deriveMuseVideoBillingSpecKey(
+	model: MuseModelDto,
+	extras: Record<string, unknown>,
+): string | null {
+	const meta = (model as unknown as { meta?: Record<string, unknown> }).meta;
+	const videoOptions = meta && typeof meta.videoOptions === "object" && meta.videoOptions !== null
+		? (meta.videoOptions as Record<string, unknown>)
+		: null;
+	if (!videoOptions) return null;
+	const resolutionOptions = Array.isArray(videoOptions.resolutionOptions) ? videoOptions.resolutionOptions : [];
+	const firstResolution = resolutionOptions[0];
+	const resolutionRaw = videoOptions.defaultResolution
+		?? (typeof firstResolution === "string"
+			? firstResolution
+			: firstResolution && typeof firstResolution === "object"
+				? (firstResolution as Record<string, unknown>).value
+				: "");
+	const resolution = typeof resolutionRaw === "string" ? resolutionRaw.trim().toLowerCase() : "";
+	const rawDuration = typeof extras.durationSeconds === "number"
+		? extras.durationSeconds
+		: typeof extras.duration === "number"
+			? extras.duration
+			: null;
+	const duration = rawDuration !== null && Number.isFinite(rawDuration) ? Math.trunc(rawDuration) : 0;
+	if (!resolution || duration <= 0) return null;
+	return `video:${resolution}:${duration}s`;
+}
+
+function normalizeMuseImageStatus(value: unknown): "queued" | "running" | "succeeded" | "failed" {
+	if (typeof value !== "string") return "running";
+	const normalized = value.trim().toLowerCase();
+	if (["succeeded", "success", "completed", "done"].includes(normalized)) return "succeeded";
+	if (["failed", "error", "cancelled"].includes(normalized)) return "failed";
+	if (["queued", "pending", "submitted"].includes(normalized)) return "queued";
+	return "running";
+}
+
+/** 生图异步中转开关：默认开启；TAP_IMAGE_ASYNC_RELAY=false 时回到同步长连接。 */
+export function isMuseImageAsyncRelayEnabled(c: Pick<AppContext, "env">): boolean {
+	const raw = (c.env as Record<string, unknown>).TAP_IMAGE_ASYNC_RELAY
+		?? globalThis.process?.env?.TAP_IMAGE_ASYNC_RELAY;
+	return !["0", "false", "off"].includes(String(raw ?? "").trim().toLowerCase());
+}
+
 function normalizeMuseVideoStatus(value: unknown): "queued" | "running" | "succeeded" | "failed" {
 	if (typeof value !== "string") return "running";
 	const normalized = value.trim().toLowerCase();
@@ -1745,12 +1809,19 @@ async function runTaskViaMusePool(
 			code: "remove_bg_unsupported",
 		});
 	}
+	const capability = capabilityForTaskKind(req.kind);
+	if (capability) assertCapabilityEnabled(c.env, capability);
+	const capabilityBillingEnabled = !capability || isCapabilityBillingEnabled(c.env, capability);
 
 	const startedAtMs = Date.now();
 	const matchedModel = await resolveExecutableMuseTaskModel(c, req);
 	const model = matchedModel.requestModelKey;
 	const isImageTask = req.kind === "text_to_image" || req.kind === "image_edit";
 	const requestExtras = (req.extras || {}) as Record<string, unknown>;
+	const forcedTaskId =
+		typeof options?.forceTaskId === "string" && options.forceTaskId.trim()
+			? options.forceTaskId.trim()
+			: "";
 	const imageOptions = isImageTask ? resolveMuseImageOptions(matchedModel) : null;
 	const imageRequestShape = isImageTask
 		? buildMuseImageRequestShape({
@@ -1764,6 +1835,12 @@ async function runTaskViaMusePool(
 	// cannot understate the selected quality.
 	if (imageRequestShape && (usesGptImage2QualityPricing(model) || !billingSpecKey)) {
 		billingSpecKey = buildImageBillingSpecKey(imageRequestShape);
+	}
+	if (
+		!billingSpecKey
+		&& (req.kind === "text_to_video" || req.kind === "image_to_video" || req.kind === "video_edit")
+	) {
+		billingSpecKey = deriveMuseVideoBillingSpecKey(matchedModel, requestExtras);
 	}
 	const imageReferenceSources = isImageTask
 		? [
@@ -1805,22 +1882,26 @@ async function runTaskViaMusePool(
 		const urls = [...collectTaskReferenceImageUrls(requestExtras), ...collectTaskAssetInputImageUrls(requestExtras)];
 		req = { ...req, extras: await prepareVideoReferenceTransport({ c, urls, extras: requestExtras }) };
 	}
-	const required = await resolveTeamCreditsCostForTask(c, {
-		taskKind: req.kind,
-		modelKey: model,
-		...(billingSpecKey ? { specKey: billingSpecKey } : {}),
-		...(isImageTask ? { referenceImageCount: imageReferenceTransport.length } : {}),
-		...(isSeedance2VideoReference
-			? { outputDurationSeconds, referenceVideoDurationSeconds }
-			: {}),
-	});
-	const reservation = await requireSufficientTeamCredits(c, userId, {
-		required,
-		taskKind: req.kind,
-		vendor: MUSE_POOL_VENDOR,
-		modelKey: model,
-		...(billingSpecKey ? { specKey: billingSpecKey } : {}),
-	});
+	let required = 0;
+	let reservation: TeamCreditsReservation = null;
+	if (capabilityBillingEnabled) {
+		required = await resolveTeamCreditsCostForTask(c, {
+			taskKind: req.kind,
+			modelKey: model,
+			...(billingSpecKey ? { specKey: billingSpecKey } : {}),
+			...(isImageTask ? { referenceImageCount: imageReferenceTransport.length } : {}),
+			...(isSeedance2VideoReference
+				? { outputDurationSeconds, referenceVideoDurationSeconds }
+				: {}),
+		});
+		reservation = await requireSufficientTeamCredits(c, userId, {
+			required,
+			taskKind: req.kind,
+			vendor: MUSE_POOL_VENDOR,
+			modelKey: model,
+			...(billingSpecKey ? { specKey: billingSpecKey } : {}),
+		});
+	}
 
 	// Settle or release a reservation immediately for synchronously completed tasks.
 	// The credit finalizer is designed for async (pending) tasks and cannot reliably
@@ -1983,12 +2064,16 @@ async function runTaskViaMusePool(
 							referenceImages: refs,
 						});
 						capturedUpstreamBody = body;
+						const useAsyncImageRelay = isMuseImageAsyncRelayEnabled(c) && Boolean(forcedTaskId);
+						const imageHeaders = useAsyncImageRelay && reservation?.reservationTaskId
+							? { ...headers, "Idempotency-Key": reservation.reservationTaskId }
+							: headers;
 						data = await callJsonApi(
 							c,
-							buildMuseV1Url(relay.baseUrl, "/v1/images/generations"),
-							{ method: "POST", headers, body: JSON.stringify(body) },
+							buildMuseV1Url(relay.baseUrl, useAsyncImageRelay ? "/v1/images/tasks" : "/v1/images/generations"),
+							{ method: "POST", headers: imageHeaders, body: JSON.stringify(body) },
 							{ provider: MUSE_POOL_VENDOR, requestPayload: body },
-							{ timeoutMs: 960_000 },
+							{ timeoutMs: useAsyncImageRelay ? 60_000 : 960_000 },
 						);
 				} catch (callErr: any) {
 					const failedId = `muse-img-err-${Date.now().toString(36)}`;
@@ -2015,15 +2100,33 @@ async function runTaskViaMusePool(
 					}).catch(() => {});
 					throw callErr;
 				}
-				const assets = extractMuseImageAssets(data, (url) => resolveMusePoolMediaUrl(relay, url));
-				const id =
+				const assets = extractMuseImageAssets(data, (url) => resolveMuseTaskMediaUrl(c, relay, url));
+				const useAsyncImageRelay = isMuseImageAsyncRelayEnabled(c) && Boolean(forcedTaskId);
+				const upstreamImageTaskId =
 					(typeof data?.id === "string" && data.id.trim()) ||
+					(typeof data?.task_id === "string" && data.task_id.trim()) ||
+					"";
+				const id = forcedTaskId || upstreamImageTaskId ||
 					(typeof data?.created === "number" ? `img-${data.created}-${Date.now().toString(36)}` : "") ||
 					`muse-img-${Date.now().toString(36)}`;
 
-				const imageStatus = assets.length ? "succeeded" : "failed";
+				const imageStatus = useAsyncImageRelay
+					? normalizeMuseImageStatus(data?.status)
+					: assets.length ? "succeeded" : "failed";
+				if (useAsyncImageRelay && upstreamImageTaskId) {
+					await upsertVendorTaskRefWithWarn(c, {
+						userId,
+						kind: "image",
+						taskId: id,
+						vendor: MUSE_POOL_VENDOR,
+						pid: upstreamImageTaskId,
+						warnTag: "upsert muse pool image ref failed",
+					});
+				}
 				await bindReservationToTaskId(c, userId, reservation, id);
-				await settleNow(id, req.kind, imageStatus === "succeeded");
+				if (imageStatus === "succeeded" || imageStatus === "failed") {
+					await settleNow(id, req.kind, imageStatus === "succeeded");
+				}
 				const imageResult = attachBillingSpecKeyToTaskResult(
 					TaskResultSchema.parse({
 						id,
@@ -2034,6 +2137,7 @@ async function runTaskViaMusePool(
 								provider: "muse_pool",
 								vendor: MUSE_POOL_VENDOR,
 								model,
+								...(useAsyncImageRelay ? { upstreamTaskId: upstreamImageTaskId } : {}),
 								...(operationSpec
 									? {
 										imageOperation: {
@@ -2054,13 +2158,17 @@ async function runTaskViaMusePool(
 					}),
 					billingSpecKey,
 				);
+				const imageProgress = useAsyncImageRelay && (imageStatus === "queued" || imageStatus === "running")
+					? buildTaskProgressSnapshot({ kind: req.kind, status: imageStatus, raw: imageResult.raw })
+					: null;
+				const finalImageResult = imageProgress ? { ...imageResult, progress: imageProgress } : imageResult;
 				recordVendorCallPayloads(c, {
 					userId,
 					vendor: MUSE_POOL_VENDOR,
 					taskId: id,
 					taskKind: req.kind,
 					request: { vendor: MUSE_POOL_VENDOR, request: req, upstreamBody: capturedUpstreamBody },
-					upstreamResponse: { status: imageStatus, raw: imageResult.raw },
+					upstreamResponse: { status: imageStatus, raw: finalImageResult.raw },
 				}).catch(() => {});
 				recordVendorCallForTaskResult(c, {
 					userId,
@@ -2068,16 +2176,12 @@ async function runTaskViaMusePool(
 					taskKind: req.kind,
 					modelKey: model,
 					specKey: billingSpecKey,
-					result: imageResult,
+					result: finalImageResult,
 					durationMs: Date.now() - startedAtMs,
 				}).catch(() => {});
-				return imageResult;
+				return finalImageResult;
 			}
 
-		const forcedTaskId =
-			typeof options?.forceTaskId === "string" && options.forceTaskId.trim()
-				? options.forceTaskId.trim()
-				: "";
 		const upstreamVideoUrl =
 			typeof extras.upstreamVideoUrl === "string" &&
 			/^https?:\/\//i.test(extras.upstreamVideoUrl.trim())
@@ -2297,7 +2401,7 @@ async function runTaskViaMusePool(
 			},
 			{ provider: MUSE_POOL_VENDOR, requestPayload: body },
 		);
-		const assets = extractMuseVideoAssets(data, (url) => resolveMusePoolMediaUrl(relay, url));
+		const assets = attachMuseVideoProxyThumbnail(c, extractMuseVideoAssets(data, (url) => resolveMuseTaskMediaUrl(c, relay, url)));
 		const upstreamTaskId =
 			(typeof data?.id === "string" && data.id.trim()) ||
 			(typeof data?.task_id === "string" && data.task_id.trim()) ||
@@ -2315,7 +2419,9 @@ async function runTaskViaMusePool(
 				kind: "video",
 				taskId: id,
 				vendor: MUSE_POOL_VENDOR,
-				...(upstreamTaskId !== id ? { pid: upstreamTaskId } : {}),
+				// 对外任务号与号池任务号相同时也要写 pid：finalizer 靠 pid 判断任务是否真的提交过，
+				// 空 pid 会在 10 分钟后按孤儿释放预留，导致成功视频实扣 0 积分。
+				pid: upstreamTaskId,
 				warnTag: "upsert muse pool video ref failed",
 			});
 		}
@@ -2354,6 +2460,84 @@ async function runTaskViaMusePool(
 	} catch (err) {
 		return await releaseReservationOnThrow(c, userId, reservation, err);
 	}
+}
+
+export async function fetchMuseImageTaskResult(
+	c: AppContext,
+	userId: string,
+	taskId: string,
+	input?: {
+		taskKind?: TaskRequestDto["kind"] | null;
+		vendor?: string | null;
+		promptFromClient?: string | null;
+		timeoutMs?: number;
+		skipAssetHosting?: boolean;
+	},
+): Promise<TaskResult> {
+	const relay = resolveMusePoolRelayConfig(c);
+	if (!relay) {
+		throw new AppError("MUSE2API_BASE_URL / MUSE2API_API_KEY 未配置", {
+			status: 500,
+			code: "muse_pool_not_configured",
+		});
+	}
+	const ref = await getVendorTaskRefByTaskId(c.env.DB, userId, "image", taskId).catch(() => null);
+	const upstreamTaskId =
+		typeof ref?.pid === "string" && ref.pid.trim() ? ref.pid.trim() : taskId.trim();
+	const vendorRaw =
+		typeof input?.vendor === "string" && input.vendor.trim()
+			? input.vendor.trim()
+			: typeof ref?.vendor === "string" && ref.vendor.trim()
+				? ref.vendor.trim()
+				: MUSE_POOL_VENDOR;
+	const data = await callJsonApi(
+		c,
+		buildMuseV1Url(relay.baseUrl, `/v1/images/tasks/${encodeURIComponent(upstreamTaskId)}`),
+		{
+			method: "GET",
+			headers: {
+				Authorization: `Bearer ${relay.token}`,
+				Accept: "application/json",
+			},
+		},
+		{ provider: vendorRaw },
+		typeof input?.timeoutMs === "number" ? { timeoutMs: input.timeoutMs } : undefined,
+	);
+	const assets = extractMuseImageAssets(data, (url) => resolveMuseTaskMediaUrl(c, relay, url));
+	const parsedResult = TaskResultSchema.parse({
+		id: taskId.trim(),
+		kind: (input?.taskKind as TaskRequestDto["kind"]) || "text_to_image",
+		status: normalizeMuseImageStatus(data?.status),
+		assets,
+		raw: {
+			provider: "muse_pool",
+			vendor: vendorRaw,
+			upstreamTaskId,
+			response: data,
+			prompt: input?.promptFromClient ?? null,
+		},
+	});
+	const progress = buildTaskProgressSnapshot({
+		kind: parsedResult.kind,
+		status: parsedResult.status,
+		raw: parsedResult.raw,
+	});
+	const withProgress = progress ? { ...parsedResult, progress } : parsedResult;
+	if (withProgress.status !== "succeeded" || withProgress.assets.length === 0) return withProgress;
+	if (input?.skipAssetHosting) return withProgress;
+	return hostTaskAssetsSynchronously({
+		c,
+		userId,
+		result: withProgress,
+		meta: {
+			taskKind: withProgress.kind,
+			prompt: input?.promptFromClient ?? null,
+			vendor: vendorRaw,
+			taskId: withProgress.id,
+		},
+		traceTaskKind: withProgress.kind,
+		traceVendor: vendorRaw,
+	});
 }
 
 export async function fetchMuseTaskResult(
@@ -2412,7 +2596,7 @@ export async function fetchMuseTaskResult(
 		{ provider: vendorRaw },
 		typeof input?.timeoutMs === "number" ? { timeoutMs: input.timeoutMs } : undefined,
 	);
-	const assets = extractMuseVideoAssets(data, (url) => resolveMusePoolMediaUrl(relay, url));
+	const assets = attachMuseVideoProxyThumbnail(c, extractMuseVideoAssets(data, (url) => resolveMuseTaskMediaUrl(c, relay, url)));
 	const parsedResult = attachGenerationAssetContextToTaskResult(
 		TaskResultSchema.parse({
 			id: taskId.trim(),

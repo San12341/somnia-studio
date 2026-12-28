@@ -2,18 +2,21 @@ import React from 'react'
 import {
   IconAlertCircle,
   IconCheck,
+  IconCoins,
   IconChevronDown,
   IconCopy,
-  IconDownload,
   IconLayoutGridAdd,
   IconPencil,
   IconQuote,
   IconRefresh,
+  IconX,
 } from '@tabler/icons-react'
 import { SomniaBrandMark } from '../ui/brand/SomniaBrandMark'
 import { toast } from '../ui/toast'
 import { HomeMedia } from './HomeMedia'
 import type { HomeTurn } from './homeConversation'
+import { formatWaitSeconds } from './homeGenerationQueue'
+import { requestAccountCenter } from './accountCenterBridge'
 
 function AssistantHead(): JSX.Element {
   return (
@@ -24,10 +27,29 @@ function AssistantHead(): JSX.Element {
   )
 }
 
-function UserMessage({ turn }: { turn: HomeTurn }): JSX.Element | null {
+// 满 3 秒才显示计时，不显示毫秒。
+function WaitTimer({ startedAt }: { startedAt?: number }): JSX.Element | null {
+  const [, refresh] = React.useState(0)
+  React.useEffect(() => {
+    if (typeof startedAt !== 'number') return
+    const timer = window.setInterval(() => refresh((value) => value + 1), 500)
+    return () => window.clearInterval(timer)
+  }, [startedAt])
+  if (typeof startedAt !== 'number') return null
+  const label = formatWaitSeconds(Date.now() - startedAt)
+  if (!label) return null
+  return <span className="somnia-assistant__timer">{label}</span>
+}
+
+function UserMessage({ turn, onEdit, onCancelTurn }: {
+  turn: HomeTurn
+  onEdit: (turnId: string) => void
+  onCancelTurn?: (turnId: string) => void
+}): JSX.Element | null {
   if (!turn.user.content && !turn.user.referenceUrls.length) return null
+  const queued = turn.assistant.status === 'queued'
   return (
-    <div className="somnia-user">
+    <div className={`somnia-user${queued ? ' is-queued' : ''}`}>
       {turn.user.referenceUrls.length ? (
         <div className="somnia-user__refs">
           {turn.user.referenceUrls.map((url) => (
@@ -38,32 +60,77 @@ function UserMessage({ turn }: { turn: HomeTurn }): JSX.Element | null {
         </div>
       ) : null}
       {turn.user.content ? <div className="somnia-user__bubble">{turn.user.content}</div> : null}
+      {queued ? (
+        <div className="somnia-user__queue">
+          <span>排队中 · 第 {turn.assistant.queuePosition ?? 1} 位</span>
+          <span className="somnia-user__queue-tools">
+            <button
+              type="button"
+              className="somnia-user__queue-tool"
+              aria-label="编辑排队消息"
+              title="编辑"
+              onClick={() => onEdit(turn.id)}
+            >
+              <IconPencil size={13} stroke={1.9} aria-hidden="true" />
+            </button>
+            {onCancelTurn ? (
+              <button
+                type="button"
+                className="somnia-user__queue-tool"
+                aria-label="取消排队消息"
+                title="取消"
+                onClick={() => onCancelTurn(turn.id)}
+              >
+                <IconX size={13} stroke={2} aria-hidden="true" />
+              </button>
+            ) : null}
+          </span>
+        </div>
+      ) : null}
     </div>
   )
 }
 
-function AssistantMessage({ turn, busy, onRetry, onEdit, onQuote, onOpenInCanvas }: {
+function AssistantMessage({ turn, busy, onRetry, onEdit, onQuote, onOpenInCanvas, onCancelTurn }: {
   turn: HomeTurn
   busy: boolean
   onRetry: (turnId: string) => void
   onEdit: (turnId: string) => void
   onQuote: (turnId: string) => void
   onOpenInCanvas: (turn: HomeTurn) => void
+  onCancelTurn?: (turnId: string) => void
 }): JSX.Element {
   const { assistant, request } = turn
   const [detailOpen, setDetailOpen] = React.useState(false)
   const [copied, setCopied] = React.useState(false)
   const failed = assistant.status === 'failed'
+  const insufficientBalance = failed && /积分不足|余额不足|insufficient_credits|insufficient_balance/i.test(assistant.content)
+
+  if (assistant.status === 'queued') {
+    return <></>
+  }
 
   if (assistant.status === 'pending') {
+    const streaming = Boolean(assistant.content)
     return (
       <div className="somnia-assistant">
         <AssistantHead />
+        {streaming ? (
+          <div className="somnia-assistant__content"><span>{assistant.content}</span></div>
+        ) : null}
         <div className="somnia-assistant__pending" role="status">
-          <span className="somnia-dots" aria-hidden="true"><i /><i /><i /></span>
+          {!streaming ? <span className="somnia-dots" aria-hidden="true"><i /><i /><i /></span> : null}
           <span>{assistant.statusMessage}</span>
+          {!streaming && !assistant.detached ? <WaitTimer startedAt={assistant.startedAt} /> : null}
         </div>
-        {request.mode === 'chat' ? null : <div className="somnia-skeleton" aria-hidden="true" />}
+        {request.mode !== 'chat' && !assistant.detached ? <div className="somnia-skeleton" aria-hidden="true" /> : null}
+        {!assistant.detached && onCancelTurn ? (
+          <div className="somnia-assistant__actions">
+            <button type="button" className="somnia-action" onClick={() => onCancelTurn(turn.id)}>
+              {request.mode === 'chat' ? '停止' : '停止等待'}
+            </button>
+          </div>
+        ) : null}
       </div>
     )
   }
@@ -93,10 +160,7 @@ function AssistantMessage({ turn, busy, onRetry, onEdit, onQuote, onOpenInCanvas
       <HomeMedia assets={assistant.assets} />
       {request.mode === 'video' && video ? (
         <div className="somnia-assistant__media-actions">
-          <a className="somnia-action somnia-action--primary" href={video.url} target="_blank" rel="noreferrer" download>
-            <IconDownload size={14} stroke={1.9} />下载视频
-          </a>
-          <button className="somnia-action" type="button" onClick={() => onOpenInCanvas(turn)}>
+          <button className="somnia-action somnia-action--primary" type="button" onClick={() => onOpenInCanvas(turn)}>
             <IconLayoutGridAdd size={14} stroke={1.9} />转入画布
           </button>
         </div>
@@ -125,6 +189,11 @@ function AssistantMessage({ turn, busy, onRetry, onEdit, onQuote, onOpenInCanvas
         {failed && assistant.retryable ? (
           <button className="somnia-action somnia-action--primary" type="button" disabled={busy} onClick={() => onRetry(turn.id)}>
             <IconRefresh size={14} stroke={2} />重试
+          </button>
+        ) : null}
+        {insufficientBalance ? (
+          <button className="somnia-action somnia-action--primary" type="button" disabled={busy} onClick={() => requestAccountCenter('orders')}>
+            <IconCoins size={14} stroke={1.9} />去充值
           </button>
         ) : null}
         {!failed && assistant.content ? (
@@ -159,13 +228,14 @@ export function HomeThread(props: {
   onEdit: (turnId: string) => void
   onQuote: (turnId: string) => void
   onOpenInCanvas: (turn: HomeTurn) => void
+  onCancelTurn?: (turnId: string) => void
 }): JSX.Element {
   return (
     <div className="somnia-thread">
       {props.loading && !props.turns.length ? <p className="somnia-thread__note" role="status">正在加载会话…</p> : null}
       {props.turns.map((turn) => (
         <article key={turn.id} className="somnia-turn">
-          <UserMessage turn={turn} />
+          <UserMessage turn={turn} onEdit={props.onEdit} onCancelTurn={props.onCancelTurn} />
           <AssistantMessage
             turn={turn}
             busy={props.busy}
@@ -173,6 +243,7 @@ export function HomeThread(props: {
             onEdit={props.onEdit}
             onQuote={props.onQuote}
             onOpenInCanvas={props.onOpenInCanvas}
+            onCancelTurn={props.onCancelTurn}
           />
         </article>
       ))}

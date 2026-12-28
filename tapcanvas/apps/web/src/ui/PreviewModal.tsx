@@ -199,9 +199,12 @@ export default function PreviewModal({ className }: { className?: string }): Rea
               }}
               onMouseEnter={() => setMag(m => ({ ...m, visible: false }))}
             >
-              <Title className="preview-modal-title" order={5} style={{ color: '#e5e7eb' }}>
-                {name || '预览'}
-              </Title>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                <Title className="preview-modal-title" order={5} style={{ color: '#e5e7eb' }}>
+                  {name || '预览'}
+                </Title>
+                <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.45)', whiteSpace: 'nowrap' }}>媒体链接限时有效，请尽快下载保存</span>
+              </div>
               <Group className="preview-modal-actions" gap={6}>
                 <ActionIcon className="preview-modal-download" variant="light" loading={downloading} onClick={() => { void download() }} title="下载">
                   <IconDownload className="preview-modal-download-icon" size={16} />

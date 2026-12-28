@@ -791,6 +791,9 @@ export async function requireSufficientTeamCredits(
 
 	const requestedReservationTaskId =
 		typeof input.reservationTaskId === "string" ? input.reservationTaskId.trim() : "";
+	if (requestedReservationTaskId.startsWith("refund:")) {
+		throw new AppError("保留任务前缀不可用于创作预占", { status: 400, code: "reserved_task_id" });
+	}
 	const reservationTaskId = requestedReservationTaskId || crypto.randomUUID();
 	const nowIso = new Date().toISOString();
 	const reserveApiKeyId = (() => {

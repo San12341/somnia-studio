@@ -1,0 +1,43 @@
+.somnia-announcement-banner {
+  position: relative;
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 12px 8px;
+  padding: 10px 14px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+  backdrop-filter: blur(12px);
+}
+.somnia-announcement-banner--maintenance { border-color: rgba(251, 146, 60, 0.6); background: rgba(120, 53, 15, 0.92); }
+.somnia-announcement-banner__content { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.somnia-announcement-banner__title { font-size: 13px; white-space: nowrap; }
+.somnia-announcement-banner__body { font-size: 13px; opacity: 0.9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.somnia-announcement-banner__body p { margin: 0; display: inline; }
+.somnia-announcement-banner__actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.somnia-announcement-banner__button, .somnia-announcement-modal__button {
+  display: inline-flex; align-items: center; padding: 5px 12px; border-radius: 8px;
+  background: #f8fafc; color: #0f172a; font-size: 12px; font-weight: 600; text-decoration: none;
+}
+.somnia-announcement-banner__close, .somnia-announcement-modal__close {
+  border: none; background: transparent; color: inherit; font-size: 20px; line-height: 1; cursor: pointer; padding: 2px 6px;
+}
+.somnia-announcement-banner__close:disabled, .somnia-announcement-modal__close:disabled { opacity: 0.3; cursor: default; }
+.somnia-announcement-modal__overlay {
+  position: fixed; inset: 0; z-index: 120; display: flex; align-items: center; justify-content: center;
+  padding: 24px; background: rgba(2, 6, 23, 0.62); backdrop-filter: blur(6px);
+}
+.somnia-announcement-modal {
+  position: relative; width: min(520px, 100%); max-height: 80vh; overflow: auto;
+  border-radius: 16px; padding: 28px 26px 22px; background: #0f172a; color: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.3); outline: none;
+}
+.somnia-announcement-modal__title { margin: 0 0 10px; font-size: 18px; }
+.somnia-announcement-modal__body { font-size: 14px; line-height: 1.65; opacity: 0.92; }
+.somnia-announcement-modal__body p { margin: 0 0 8px; }
+.somnia-announcement-modal__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.somnia-announcement-modal__close { position: absolute; top: 12px; right: 14px; }

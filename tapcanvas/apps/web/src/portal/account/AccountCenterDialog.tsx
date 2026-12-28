@@ -1,5 +1,6 @@
 import React from 'react'
-import { ActionIcon, Button, Loader, Modal, SegmentedControl, TextInput, Textarea, Tooltip } from '@mantine/core'
+import { BillingOrdersView } from '../../billing/BillingOrdersView'
+import { ActionIcon, Button, Loader, Modal, SegmentedControl, Switch, TextInput, Textarea, Tooltip } from '@mantine/core'
 import {
   IconBell,
   IconChevronRight,
@@ -15,6 +16,7 @@ import {
   IconLogout2,
   IconPlus,
   IconPlugConnected,
+  IconShoppingBag,
   IconRefresh,
   IconSwitchHorizontal,
   IconTrash,
@@ -29,6 +31,7 @@ import { ManagedImage } from '../../domain/resource-runtime/components/ManagedIm
 import { toast } from '../../ui/toast'
 import { spaNavigate } from '../../utils/spaNavigate'
 import {
+  getAccountNotificationPreferences,
   getAccountOverview,
   getAccountProfile,
   listAccountLikes,
@@ -40,6 +43,7 @@ import {
   readAccountNotification,
   readAllAccountNotifications,
   revokeAccountSession,
+  updateAccountNotificationPreferences,
   updateAccountProfile,
   updateAccountWorkPublication,
   type AccountCheckIn,
@@ -54,7 +58,7 @@ import { AccountCreditsView } from './AccountCreditsView'
 import { McpIntegrationView } from './McpIntegrationView'
 import './account-center.css'
 
-export type AccountCenterTabKey = 'profile' | 'rewards' | 'works' | 'likes' | 'messages' | 'credits' | 'mcp' | 'devices' | 'accounts'
+export type AccountCenterTabKey = 'profile' | 'rewards' | 'works' | 'likes' | 'messages' | 'credits' | 'orders' | 'mcp' | 'devices' | 'accounts'
 
 const TABS: Array<{ key: AccountCenterTabKey; label: string; icon: typeof IconUser }> = [
   { key: 'profile', label: '个人信息', icon: IconUser },
@@ -63,6 +67,7 @@ const TABS: Array<{ key: AccountCenterTabKey; label: string; icon: typeof IconUs
   { key: 'likes', label: '我的点赞', icon: IconHeart },
   { key: 'messages', label: '站内消息', icon: IconBell },
   { key: 'credits', label: '积分账单', icon: IconCoins },
+  { key: 'orders', label: '充值与订单', icon: IconShoppingBag },
   { key: 'mcp', label: 'MCP（作为远程工具）', icon: IconPlugConnected },
   { key: 'devices', label: '登录设备', icon: IconDevices },
   { key: 'accounts', label: '切换账号', icon: IconSwitchHorizontal },
@@ -390,7 +395,29 @@ function MessagesView({ onUnreadChange }: { onUnreadChange: (updater: UnreadCoun
   const [error, setError] = React.useState<string | null>(null)
   const [loadMoreError, setLoadMoreError] = React.useState<string | null>(null)
   const [markingAll, setMarkingAll] = React.useState(false)
+  const [promoEnabled, setPromoEnabled] = React.useState(true)
+  const [prefsLoading, setPrefsLoading] = React.useState(false)
   const loadSequenceRef = React.useRef(0)
+
+  React.useEffect(() => {
+    void getAccountNotificationPreferences()
+      .then((prefs) => setPromoEnabled(prefs.promoEnabled))
+      .catch(() => undefined)
+  }, [])
+
+  const togglePromo = React.useCallback(async (enabled: boolean) => {
+    setPrefsLoading(true)
+    setPromoEnabled(enabled)
+    try {
+      const result = await updateAccountNotificationPreferences({ promoEnabled: enabled })
+      setPromoEnabled(result.promoEnabled)
+    } catch (reason: unknown) {
+      setPromoEnabled(!enabled)
+      toast(reason instanceof Error ? reason.message : '保存通知偏好失败', 'error')
+    } finally {
+      setPrefsLoading(false)
+    }
+  }, [])
   const readingIdsRef = React.useRef(new Set<string>())
 
   const load = React.useCallback(async (nextCursor: string | null = null) => {
@@ -460,7 +487,10 @@ function MessagesView({ onUnreadChange }: { onUnreadChange: (updater: UnreadCoun
     <div className="account-messages-view">
       <div className="account-messages-view__toolbar">
         <SegmentedControl className="account-messages-view__filter" value={filter} onChange={(value) => setFilter(value as 'all' | 'unread' | 'read')} data={[{ value: 'all', label: '全部' }, { value: 'unread', label: '未读' }, { value: 'read', label: '已读' }]} />
-        <Button className="account-messages-view__read-all" variant="subtle" loading={markingAll} disabled={loading} onClick={() => void markAll()}>全部标为已读</Button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <Switch size="xs" label="接收活动通知" checked={promoEnabled} disabled={prefsLoading} onChange={(event) => void togglePromo(event.currentTarget.checked)} />
+          <Button className="account-messages-view__read-all" variant="subtle" loading={markingAll} disabled={loading} onClick={() => void markAll()}>全部标为已读</Button>
+        </div>
       </div>
       {showState ? <StateView loading={loading} error={error} empty={items.length === 0} onRetry={() => void load()} /> : (
         <div className="account-message-list">
@@ -613,7 +643,8 @@ export default function AccountCenterDialog({
               ) : null}
               {tab === 'likes' ? <LikesGrid /> : null}
               {tab === 'messages' ? <MessagesView onUnreadChange={updateUnreadCount} /> : null}
-              {tab === 'credits' ? <AccountCreditsView /> : null}
+              {tab === 'credits' ? <AccountCreditsView onRecharge={() => setTab('orders')} /> : null}
+              {tab === 'orders' ? <BillingOrdersView onBalanceChanged={() => void refreshOverview()} /> : null}
               {tab === 'mcp' ? <McpIntegrationView /> : null}
               {tab === 'devices' ? <DevicesView onCurrentRevoked={finishLogout} /> : null}
               {tab === 'accounts' ? <AccountsView onAddAccount={onAddAccount} /> : null}

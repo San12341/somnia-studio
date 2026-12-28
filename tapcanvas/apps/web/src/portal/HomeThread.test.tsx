@@ -81,6 +81,7 @@ describe('HomeThread', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '编辑后重发' }))
     expect(handlers.onEdit).toHaveBeenCalledWith('turn-1')
+    expect(screen.getByRole('button', { name: '去充值' })).toBeInTheDocument()
   })
 
   it('does not offer retry when the generation task is still running in the background', () => {
@@ -103,6 +104,30 @@ describe('HomeThread', () => {
     expect(screen.queryByRole('button', { name: '编辑后重发' })).toBeNull()
   })
 
+  it('shows the queue position with edit and cancel actions for a queued turn', () => {
+    const { handlers } = renderThread([buildTurn({
+      status: 'queued',
+      content: '',
+      queuePosition: 2,
+      statusMessage: '',
+    })])
+
+    expect(screen.getByText('排队中 · 第 2 位')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '编辑排队消息' }))
+    expect(handlers.onEdit).toHaveBeenCalledWith('turn-1')
+  })
+
+  it('shows the elapsed wait timer after 3 seconds for a pending turn', () => {
+    renderThread([buildTurn({
+      status: 'pending',
+      content: '',
+      statusMessage: '小 T 正在思考…',
+      startedAt: Date.now() - 5_000,
+    })])
+
+    expect(screen.getByRole('status').textContent).toMatch(/已等待 [45] 秒/)
+  })
+
   it('presents generated media as a card with the canvas hand-off', () => {
     const turn = buildTurn({ content: '', assets: [{
       type: 'image', title: null, url: IMAGE, thumbnailUrl: null, vendor: null, modelKey: null, taskId: 'task-1',
@@ -111,12 +136,14 @@ describe('HomeThread', () => {
 
     expect(document.querySelector('.somnia-media img')).toHaveAttribute('src', IMAGE)
     expect(screen.queryByRole('button', { name: '引用' })).toBeNull()
+    expect(screen.getByRole('button', { name: '下载图片' })).toBeInTheDocument()
+    expect(screen.getByText('媒体链接限时有效，请尽快下载保存')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '转入画布' }))
     expect(handlers.onOpenInCanvas).toHaveBeenCalledWith(turn)
   })
 
-  it('offers the canvas hand-off next to the download for a generated video', () => {
+  it('offers one-click download on the media card next to the canvas hand-off for a generated video', () => {
     const turn = buildTurn({
       content: '',
       assets: [{ type: 'video', title: null, url: VIDEO, thumbnailUrl: null, vendor: null, modelKey: null, taskId: 'task-2' }],
@@ -126,7 +153,8 @@ describe('HomeThread', () => {
     expect(document.querySelector('.somnia-media video')).toHaveAttribute('src', VIDEO)
     fireEvent.click(screen.getByRole('button', { name: '转入画布' }))
     expect(handlers.onOpenInCanvas).toHaveBeenCalledWith(turn)
-    expect(screen.getByRole('link', { name: '下载视频' })).toHaveAttribute('href', VIDEO)
+    expect(screen.getByRole('button', { name: '下载视频' })).toBeInTheDocument()
+    expect(screen.getByText('媒体链接限时有效，请尽快下载保存')).toBeInTheDocument()
   })
 
   it('keeps the canvas hand-off on a generation restored from history', () => {

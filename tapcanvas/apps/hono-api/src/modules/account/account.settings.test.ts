@@ -18,9 +18,9 @@ import { readAccountSettings, resolveConfiguredPlatformOwnerId, saveAccountSetti
 function createContext(platformOwnerId?: string): AppContext {
 	return {
 		env: {
-			DB: {},
+			DB: { $queryRawUnsafe: async () => [], $executeRawUnsafe: async () => 0 },
 			...(platformOwnerId ? { COMMERCE_PLATFORM_OWNER_ID: platformOwnerId } : {}),
-		} as AppContext["env"],
+		} as unknown as AppContext["env"],
 		get: () => "admin-user",
 	} as unknown as AppContext;
 }

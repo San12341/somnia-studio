@@ -21,6 +21,7 @@ import {
 	type ObjectStorageConfig,
 } from "./rustfs.client";
 import { putResponseToStorage } from "./asset.hosting.stream-upload";
+import { isMuseMediaProxyUrl } from "./muse-media-proxy";
 import { remuxFaststartInPlace } from "./asset.video-faststart";
 import {
 	extractInlineVideoPoster,
@@ -697,6 +698,7 @@ export async function stageTaskAssetsForAsyncHosting(options: {
 	const isHostedUrl = (url: string): boolean => {
 		const trimmed = (url || "").trim();
 		if (!trimmed) return false;
+		if (isMuseMediaProxyUrl(c, trimmed)) return true;
 		if (publicBase) return trimmed.startsWith(`${publicBase}/`);
 		return /^\/?gen\//.test(trimmed);
 	};
@@ -912,6 +914,7 @@ export async function hostTaskAssetsInWorker(options: {
 	const isHostedUrl = (url: string): boolean => {
 		const trimmed = (url || "").trim();
 		if (!trimmed) return false;
+		if (isMuseMediaProxyUrl(c, trimmed)) return true;
 		if (publicBase) return trimmed.startsWith(`${publicBase}/`);
 		return /^\/?gen\//.test(trimmed);
 	};
