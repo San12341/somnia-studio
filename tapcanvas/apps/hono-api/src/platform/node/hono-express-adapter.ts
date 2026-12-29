@@ -10,6 +10,8 @@ type ExpressLikeRequest = {
 	originalUrl?: string;
 	url?: string;
 	method?: string;
+	once?: (event: string, listener: () => void) => void;
+	removeListener?: (event: string, listener: () => void) => void;
 };
 
 type ExpressLikeResponse = {
@@ -28,7 +30,44 @@ function hasResponseStarted(res: ExpressLikeResponse): boolean {
 	return Boolean(res.headersSent || res.writableEnded);
 }
 
-function buildRequestFromExpress(req: ExpressLikeRequest): Request {
+type ClientDisconnectGuard = {
+	signal: AbortSignal;
+	markResponseCompleted: () => void;
+	dispose: () => void;
+};
+
+// EXP-92 DEF-1 修复：把 Express req 的断连事件接入 AbortController，使
+// c.req.raw.signal 在真实客户端中断时 abort（requestTrace 的 onAbort /
+// OBS 中断维度依赖该信号）。仅「响应写完之前」的断连视为中断：req 的
+// 'aborted' 事件无条件 abort；'close' 在响应完成后也会触发（连接正常收尾），
+// 用完成标志区分，避免把正常请求记成中断。
+function createClientDisconnectGuard(req: ExpressLikeRequest): ClientDisconnectGuard {
+	const controller = new AbortController();
+	let responseCompleted = false;
+
+	const onAborted = () => {
+		controller.abort();
+	};
+	const onClose = () => {
+		if (!responseCompleted) controller.abort();
+	};
+
+	req.once?.("aborted", onAborted);
+	req.once?.("close", onClose);
+
+	return {
+		signal: controller.signal,
+		markResponseCompleted() {
+			responseCompleted = true;
+		},
+		dispose() {
+			req.removeListener?.("aborted", onAborted);
+			req.removeListener?.("close", onClose);
+		},
+	};
+}
+
+function buildRequestFromExpress(req: ExpressLikeRequest, signal?: AbortSignal): Request {
 	const host = String(req.headers?.host || "localhost");
 	const proto = String(req.protocol || "http");
 	const url = new URL(String(req.originalUrl || req.url || "/"), `${proto}://${host}`);
@@ -51,6 +90,7 @@ function buildRequestFromExpress(req: ExpressLikeRequest): Request {
 		method,
 		headers,
 		body,
+		signal,
 		// Required by Node fetch when the body is a stream.
 		...(hasBody ? { duplex: "half" as any } : {}),
 	});
@@ -59,6 +99,7 @@ function buildRequestFromExpress(req: ExpressLikeRequest): Request {
 async function writeResponseToExpress(
 	res: ExpressLikeResponse,
 	response: Response,
+	onResponseCompleted?: () => void,
 ): Promise<void> {
 	res.statusCode = response.status;
 
@@ -82,6 +123,7 @@ async function writeResponseToExpress(
 
 	if (!response.body) {
 		res.end();
+		onResponseCompleted?.();
 		return;
 	}
 
@@ -93,6 +135,7 @@ async function writeResponseToExpress(
 		res.on("finish", resolve);
 		nodeStream.pipe(res);
 	});
+	onResponseCompleted?.();
 }
 
 export function mountHonoToExpress(
@@ -102,8 +145,9 @@ export function mountHonoToExpress(
 ): void {
 	// Delegate everything to Hono (keep existing routes/OpenAPI/docs intact).
 	expressApp.use(async (req: ExpressLikeRequest, res: ExpressLikeResponse) => {
+		const disconnect = createClientDisconnectGuard(req);
 		try {
-			const request = buildRequestFromExpress(req);
+			const request = buildRequestFromExpress(req, disconnect.signal);
 			const ctx = {
 				waitUntil: (p: Promise<unknown>) => {
 					p.catch((err) => {
@@ -113,7 +157,11 @@ export function mountHonoToExpress(
 				},
 			};
 			const response = await honoApp.fetch(request, env, ctx);
-			await writeResponseToExpress(res, response);
+			await writeResponseToExpress(res, response, () => {
+				disconnect.markResponseCompleted();
+				// 响应已完整写回：注销断连监听，避免 keep-alive 连接后续关闭被误判为中断。
+				disconnect.dispose();
+			});
 		} catch (err) {
 			// If headers/body were already started, the original error must be logged,
 			// but we must not try to send a second response.
@@ -130,6 +178,8 @@ export function mountHonoToExpress(
 					message: err instanceof Error ? err.message : String(err),
 				}),
 			);
+		} finally {
+			disconnect.dispose();
 		}
 	});
 }
