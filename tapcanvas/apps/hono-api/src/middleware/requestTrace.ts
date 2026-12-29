@@ -4,7 +4,6 @@ import { appendTraceEvent, ensureRequestId, getTraceSnapshot, initTrace } from "
 import { insertApiRequestLog, stringifyTraceJson } from "../modules/observability/request-logs.repo";
 import { incrementRequestMetrics, resolveSlowThresholdMs } from "../modules/observability/request-metrics";
 
-const DEFAULT_SLOW_MS = 30_000;
 const DEFAULT_HEARTBEATS_MS = [30_000, 120_000, 600_000, 1_800_000];
 
 function parseNumberEnv(raw: unknown): number | null {
