@@ -18,12 +18,15 @@ type ExpressLikeResponse = {
 	statusCode: number;
 	headersSent?: boolean;
 	writableEnded?: boolean;
+	writableFinished?: boolean;
 	setHeader: (name: string, value: string | string[]) => void;
 	end: (chunk?: string) => void;
 	on: (
 		event: "error" | "close" | "finish",
 		listener: (error?: Error) => void,
 	) => void;
+	once?: (event: "close", listener: () => void) => void;
+	removeListener?: (event: "close", listener: () => void) => void;
 };
 
 function hasResponseStarted(res: ExpressLikeResponse): boolean {
@@ -32,37 +35,41 @@ function hasResponseStarted(res: ExpressLikeResponse): boolean {
 
 type ClientDisconnectGuard = {
 	signal: AbortSignal;
-	markResponseCompleted: () => void;
 	dispose: () => void;
 };
 
-// EXP-92 DEF-1 修复：把 Express req 的断连事件接入 AbortController，使
+// EXP-92 DEF-1/DEF-2 修复：把客户端断连接入 AbortController，使
 // c.req.raw.signal 在真实客户端中断时 abort（requestTrace 的 onAbort /
-// OBS 中断维度依赖该信号）。仅「响应写完之前」的断连视为中断：req 的
-// 'aborted' 事件无条件 abort；'close' 在响应完成后也会触发（连接正常收尾），
-// 用完成标志区分，避免把正常请求记成中断。
-function createClientDisconnectGuard(req: ExpressLikeRequest): ClientDisconnectGuard {
+// OBS 中断维度依赖该信号）。判据全部来自连接终止，不来自消息消费：
+// - req 'aborted'：仅客户端中止请求（如上传中断）时发出 → 无条件 abort；
+// - res 'close' 且 writableFinished !== true：连接在响应写完前终止 → abort。
+// 不监听 req 'close'：Node ≥16 该事件的语义是「消息消费完成」——body 被
+// adapter 消费完后在响应开始前就会触发，与连接是否断开无关（DEF-2 的
+// 「正常 POST 误标中断」即源于把该事件当断连信号）。
+// 响应完整写回后 dispose 注销监听：keep-alive 连接后续收尾不再触发。
+function createClientDisconnectGuard(
+	req: ExpressLikeRequest,
+	res: ExpressLikeResponse,
+): ClientDisconnectGuard {
 	const controller = new AbortController();
-	let responseCompleted = false;
 
 	const onAborted = () => {
 		controller.abort();
 	};
-	const onClose = () => {
-		if (!responseCompleted) controller.abort();
+	const onResClose = () => {
+		// 正常完成路径 res 'close' 在 'finish' 之后发出，writableFinished 已为
+		// true —— 该判据同时覆盖「dispose 尚未执行」的完成竞速窗口。
+		if (res.writableFinished !== true) controller.abort();
 	};
 
 	req.once?.("aborted", onAborted);
-	req.once?.("close", onClose);
+	res.once?.("close", onResClose);
 
 	return {
 		signal: controller.signal,
-		markResponseCompleted() {
-			responseCompleted = true;
-		},
 		dispose() {
 			req.removeListener?.("aborted", onAborted);
-			req.removeListener?.("close", onClose);
+			res.removeListener?.("close", onResClose);
 		},
 	};
 }
@@ -145,7 +152,7 @@ export function mountHonoToExpress(
 ): void {
 	// Delegate everything to Hono (keep existing routes/OpenAPI/docs intact).
 	expressApp.use(async (req: ExpressLikeRequest, res: ExpressLikeResponse) => {
-		const disconnect = createClientDisconnectGuard(req);
+		const disconnect = createClientDisconnectGuard(req, res);
 		try {
 			const request = buildRequestFromExpress(req, disconnect.signal);
 			const ctx = {
@@ -158,8 +165,7 @@ export function mountHonoToExpress(
 			};
 			const response = await honoApp.fetch(request, env, ctx);
 			await writeResponseToExpress(res, response, () => {
-				disconnect.markResponseCompleted();
-				// 响应已完整写回：注销断连监听，避免 keep-alive 连接后续关闭被误判为中断。
+				// 响应已完整写回：注销断连监听，keep-alive 连接后续收尾不再触发 abort。
 				disconnect.dispose();
 			});
 		} catch (err) {
