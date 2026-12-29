@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowRight, Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
@@ -11,7 +11,13 @@ import {
   type PlatformStats,
   type VendorStatItem,
 } from '@/api/dashboard'
-import { getMusePoolStatus, type MusePoolStatusResponse } from '@/api/musePool'
+import { getMusePoolStatus, listMuseTasks, type MusePoolStatusResponse } from '@/api/musePool'
+import {
+  getObservabilityHealth,
+  getRequestMetrics,
+  summarizeHealthTargets,
+} from '@/api/observability'
+import { ERROR_RATE_NOTE, QUEUE_TASKS_COUNT_NOTE } from '@/constants/observability'
 import { formatDateTime, formatDurationMs, formatNumber } from '@/utils/format'
 
 const router = useRouter()
@@ -109,7 +115,73 @@ async function reloadVendors() {
   }
 }
 
-onMounted(loadAll)
+/* ========== 平台运行摘要（FR-O1/AC-8：与监控看板/探针页同端点同口径，独立降级） ========== */
+
+const runtimeLoading = ref(false)
+const runtimeError = ref('')
+const runtimeToday = ref<{ total: number; errorRate: number } | null>(null)
+const runtimeQueueCount = ref<number | null>(null)
+const runtimeHealth = ref<{ ok: number; abnormal: number; degraded: number; notConfigured: number } | null>(null)
+
+/** 错误率阈值着色（<1% 默认 / 1–5% 警告 / >5% 危险） */
+function errRateClass(rate: number): string {
+  if (rate > 0.05) return 'is-err'
+  if (rate >= 0.01) return 'is-warn'
+  return ''
+}
+
+async function loadRuntimeSummary() {
+  runtimeLoading.value = true
+  runtimeError.value = ''
+  const results = await Promise.allSettled([
+    getRequestMetrics('today'),
+    listMuseTasks(200),
+    getObservabilityHealth(),
+  ])
+  let failed = 0
+  if (results[0].status === 'fulfilled') {
+    runtimeToday.value = {
+      total: results[0].value.summary?.total ?? 0,
+      errorRate: results[0].value.summary?.errorRate ?? 0,
+    }
+  } else {
+    failed += 1
+  }
+  if (results[1].status === 'fulfilled') {
+    const tasks = results[1].value.tasks || []
+    runtimeQueueCount.value = tasks.filter((t) => t.status === 'queued' || t.status === 'processing').length
+  } else {
+    runtimeQueueCount.value = null
+    failed += 1
+  }
+  if (results[2].status === 'fulfilled') {
+    runtimeHealth.value = summarizeHealthTargets(results[2].value.targets || [])
+  } else {
+    runtimeHealth.value = null
+    failed += 1
+  }
+  if (failed === 3) {
+    runtimeError.value = '运行摘要端点暂不可用（可重试）；现有 KPI / DAU / 厂商区块不受影响'
+  } else if (failed > 0) {
+    runtimeError.value = '部分摘要端点暂不可用（已展示可获取部分，可重试）'
+  }
+  runtimeLoading.value = false
+}
+
+let runtimeTimer: ReturnType<typeof setInterval> | null = null
+
+onMounted(() => {
+  loadAll()
+  void loadRuntimeSummary()
+  runtimeTimer = setInterval(() => {
+    if (document.hidden) return
+    void loadRuntimeSummary()
+  }, 30_000)
+})
+
+onUnmounted(() => {
+  if (runtimeTimer) clearInterval(runtimeTimer)
+})
 </script>
 
 <template>
@@ -139,6 +211,64 @@ onMounted(loadAll)
       <div class="kpi-card">
         <div class="kpi-card__label">累计消耗积分</div>
         <div class="kpi-card__value">{{ formatNumber(stats?.consumedCredits) }}</div>
+      </div>
+    </div>
+
+    <!-- 平台运行摘要（FR-O1，AC-8：数值与监控看板/探针页同端点同口径；独立降级，不影响现有区块 FR-O2） -->
+    <div class="surface-card">
+      <div class="section-header">
+        <div class="section-title">
+          平台运行摘要
+          <el-tag size="small" type="primary" effect="light">FR-O1</el-tag>
+        </div>
+        <div class="page-toolbar-group">
+          <span class="runtime-note">数据端点与监控看板共用 · 刷新 30s</span>
+          <router-link to="/monitoring" class="runtime-link">监控看板 →</router-link>
+          <router-link to="/monitoring/health" class="runtime-link">健康探针 →</router-link>
+        </div>
+      </div>
+      <div class="section-body" v-loading="runtimeLoading">
+        <el-alert
+          v-if="runtimeError"
+          :title="`⚠ ${runtimeError}`"
+          type="warning"
+          show-icon
+          :closable="false"
+        >
+          <el-button size="small" style="margin-left: 12px" @click="loadRuntimeSummary">重试</el-button>
+        </el-alert>
+        <div v-else class="runtime-grid">
+          <div class="runtime-tile">
+            <span class="runtime-tile__label">今日请求量</span>
+            <strong class="runtime-tile__num tabular-nums">{{ formatNumber(runtimeToday?.total) }}</strong>
+            <span class="runtime-tile__sub">口径同 FR-M2 · 分钟桶聚合 · window=today</span>
+          </div>
+          <div class="runtime-tile">
+            <span class="runtime-tile__label">今日错误率</span>
+            <strong class="runtime-tile__num tabular-nums" :class="errRateClass(runtimeToday?.errorRate ?? 0)">
+              {{ ((runtimeToday?.errorRate ?? 0) * 100).toFixed(2) }}%
+            </strong>
+            <span class="runtime-tile__sub">{{ ERROR_RATE_NOTE }} · 同 FR-M2（&lt; 1% 默认色）</span>
+          </div>
+          <div class="runtime-tile">
+            <span class="runtime-tile__label">当前排队任务</span>
+            <strong class="runtime-tile__num tabular-nums">{{ formatNumber(runtimeQueueCount) }}</strong>
+            <span class="runtime-tile__sub">{{ QUEUE_TASKS_COUNT_NOTE.replace('（Q-1）', '（FR-M4/Q-1）') }}</span>
+          </div>
+          <div class="runtime-tile">
+            <span class="runtime-tile__label">服务健康摘要</span>
+            <span class="runtime-tile__chips">
+              <template v-if="runtimeHealth">
+                <span class="mini-chip mini-chip--ok">{{ runtimeHealth.ok }} 正常</span>
+                <span v-if="runtimeHealth.abnormal" class="mini-chip mini-chip--err">{{ runtimeHealth.abnormal }} 异常</span>
+                <span v-if="runtimeHealth.degraded" class="mini-chip mini-chip--degraded">{{ runtimeHealth.degraded }} 降级</span>
+                <span v-if="runtimeHealth.notConfigured" class="mini-chip mini-chip--idle">{{ runtimeHealth.notConfigured }} 未配置</span>
+              </template>
+              <span v-else class="text-muted">—</span>
+            </span>
+            <span class="runtime-tile__sub">与探针页状态一致（AC-8）</span>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -266,6 +396,101 @@ onMounted(loadAll)
 </template>
 
 <style scoped>
+.runtime-note {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.runtime-link {
+  font-size: 12px;
+  color: var(--el-color-primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.runtime-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 12px;
+}
+
+.runtime-tile {
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.runtime-tile__label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.runtime-tile__num {
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.runtime-tile__num.is-warn {
+  color: #d97706;
+}
+
+.runtime-tile__num.is-err {
+  color: #ef4444;
+}
+
+.runtime-tile__sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.runtime-tile__chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-height: 24px;
+  padding-top: 2px;
+}
+
+.mini-chip {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.mini-chip--ok {
+  color: #10b981;
+  background: #ecfdf5;
+}
+
+.mini-chip--err {
+  color: #ef4444;
+  background: #fef2f2;
+}
+
+.mini-chip--degraded {
+  color: #d97706;
+  background: #fef3c7;
+}
+
+.mini-chip--idle {
+  color: #64748b;
+  background: #f1f5f9;
+}
+
+.text-muted {
+  color: var(--text-muted);
+}
+
 .pool-waterline-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));

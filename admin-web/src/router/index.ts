@@ -21,6 +21,30 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '运营总览', group: '概览' },
       },
       {
+        path: 'monitoring',
+        name: 'monitoring',
+        component: () => import('@/views/MonitoringView.vue'),
+        meta: { title: '监控看板', group: '日志与监控' },
+      },
+      {
+        path: 'monitoring/requests',
+        name: 'monitoring-requests',
+        component: () => import('@/views/RequestLogsView.vue'),
+        meta: { title: '请求日志', group: '日志与监控' },
+      },
+      {
+        path: 'monitoring/tasks',
+        name: 'monitoring-tasks',
+        component: () => import('@/views/TaskTrackingView.vue'),
+        meta: { title: '任务跟踪', group: '日志与监控' },
+      },
+      {
+        path: 'monitoring/health',
+        name: 'monitoring-health',
+        component: () => import('@/views/HealthProbesView.vue'),
+        meta: { title: '健康探针', group: '日志与监控' },
+      },
+      {
         path: 'muse-pool',
         name: 'muse-pool',
         component: () => import('@/views/MusePoolView.vue'),
