@@ -8,10 +8,23 @@ const queueMocks = vi.hoisted(() => ({
 }));
 
 const taskStatusMocks = vi.hoisted(() => ({
+	getTaskStatusByIdentity: vi.fn(),
 	listTaskStatusesByProvider: vi.fn(),
 	requeueStaleClaimedTaskStatuses: vi.fn(),
 	tryClaimTaskStatus: vi.fn(),
 	upsertTaskStatus: vi.fn(),
+}));
+
+const taskResultMocks = vi.hoisted(() => ({
+	createTaskResultWithDurableDispatch: vi.fn(),
+	failTaskResultIfNonTerminal: vi.fn(),
+	getTaskResultByTaskId: vi.fn(),
+	tryClaimTaskResult: vi.fn(),
+	upsertTaskResult: vi.fn(),
+}));
+
+const taskServiceMocks = vi.hoisted(() => ({
+	runGenericTaskForVendor: vi.fn(),
 }));
 
 vi.mock("./async-image.queue", async (importOriginal) => ({
@@ -24,6 +37,10 @@ vi.mock("./task-status.repo", async (importOriginal) => ({
 	...taskStatusMocks,
 }));
 
+vi.mock("./task-result.repo", () => taskResultMocks);
+
+vi.mock("./task.service", () => taskServiceMocks);
+
 import {
 	ASYNC_IMAGE_DISPATCH_PROVIDER,
 	buildAsyncImageDispatchContract,
@@ -33,8 +50,10 @@ import {
 	buildAsyncImageSucceededResult,
 	dispatchAsyncImageTask,
 	parseAsyncImageDispatchContractV1,
+	processAsyncImageTask,
 	sweepAsyncImageDispatches,
 } from "./async-image.processor";
+import { TaskResultSchema } from "./task.schemas";
 
 function queueJob(overrides: Partial<AsyncImageQueueJob> = {}): AsyncImageQueueJob {
 	return {
@@ -83,6 +102,11 @@ beforeEach(() => {
 	taskStatusMocks.upsertTaskStatus.mockResolvedValue(undefined);
 	taskStatusMocks.requeueStaleClaimedTaskStatuses.mockResolvedValue(0);
 	taskStatusMocks.listTaskStatusesByProvider.mockResolvedValue([]);
+	taskStatusMocks.getTaskStatusByIdentity.mockResolvedValue(null);
+	taskResultMocks.createTaskResultWithDurableDispatch.mockResolvedValue(undefined);
+	taskResultMocks.failTaskResultIfNonTerminal.mockResolvedValue(true);
+	taskResultMocks.tryClaimTaskResult.mockResolvedValue(true);
+	taskResultMocks.upsertTaskResult.mockResolvedValue(undefined);
 });
 
 describe("async image durable task results", () => {
@@ -241,5 +265,85 @@ describe("async image durable dispatch", () => {
 			recoveredClaims: 1,
 		});
 		expect(queueMocks.enqueueAsyncImageTask).toHaveBeenCalledTimes(1);
+	});
+});
+
+// —— EXP-94 改进点 2：worker 读回链（两段式第二段，api-contract §4 #3/#4）——
+
+describe("async image worker trigger-request readback", () => {
+	function succeededProviderResult() {
+		return TaskResultSchema.parse({
+			id: "task-1",
+			kind: "text_to_image",
+			status: "succeeded",
+			assets: [{ type: "image", url: "https://assets.example/x.png" }],
+			raw: {},
+		});
+	}
+
+	function stubClaimedTask() {
+		taskResultMocks.getTaskResultByTaskId.mockResolvedValue({
+			user_id: "user-1",
+			task_id: "task-1",
+			vendor: "muse",
+			kind: "text_to_image",
+			status: "queued",
+			result: JSON.stringify({
+				id: "task-1",
+				kind: "text_to_image",
+				status: "queued",
+				assets: [],
+				raw: {},
+			}),
+			created_at: "2026-12-30T08:00:00.000Z",
+			updated_at: "2026-12-30T08:00:00.000Z",
+			completed_at: null,
+		});
+		taskServiceMocks.runGenericTaskForVendor.mockResolvedValue(succeededProviderResult());
+	}
+
+	it("执行前按 (task_id, async_image_dispatch) 读回 request_id 并经 options 透传", async () => {
+		stubClaimedTask();
+		taskStatusMocks.getTaskStatusByIdentity.mockResolvedValue({
+			task_id: "task-1",
+			provider: ASYNC_IMAGE_DISPATCH_PROVIDER,
+			request_id: "req-from-registration",
+		});
+
+		await processAsyncImageTask(workerEnv(), queueJob());
+
+		expect(taskStatusMocks.getTaskStatusByIdentity).toHaveBeenCalledWith(
+			workerEnv().DB,
+			{ taskId: "task-1", provider: ASYNC_IMAGE_DISPATCH_PROVIDER },
+		);
+		const options = taskServiceMocks.runGenericTaskForVendor.mock.calls[0]?.[4];
+		expect(options).toEqual(
+			expect.objectContaining({ forceTaskId: "task-1", triggerRequestId: "req-from-registration" }),
+		);
+	});
+
+	it("读回 NULL（历史行/读回失败）→ triggerRequestId 显式 null 诚实降级（synthetic 不落入）", async () => {
+		stubClaimedTask();
+		taskStatusMocks.getTaskStatusByIdentity.mockResolvedValue({
+			task_id: "task-1",
+			provider: ASYNC_IMAGE_DISPATCH_PROVIDER,
+			request_id: null,
+		});
+
+		await processAsyncImageTask(workerEnv(), queueJob());
+
+		const options = taskServiceMocks.runGenericTaskForVendor.mock.calls[0]?.[4];
+		expect(options).toEqual(expect.objectContaining({ triggerRequestId: null }));
+	});
+
+	it("读回抛错（极端情况）→ 诚实降级 null，不阻断任务执行", async () => {
+		stubClaimedTask();
+		taskStatusMocks.getTaskStatusByIdentity.mockRejectedValue(new Error("db unreachable"));
+
+		await processAsyncImageTask(workerEnv(), queueJob());
+
+		const options = taskServiceMocks.runGenericTaskForVendor.mock.calls[0]?.[4];
+		expect(options).toEqual(expect.objectContaining({ triggerRequestId: null }));
+		expect(taskResultMocks.upsertTaskResult).toHaveBeenCalled();
 	});
 });

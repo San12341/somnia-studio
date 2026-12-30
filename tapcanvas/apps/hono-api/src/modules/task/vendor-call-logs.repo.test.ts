@@ -20,6 +20,8 @@ import {
 	normalizeVendorCallLogKey,
 	stringifyLogJson,
 	upsertVendorCallLogFinal,
+	upsertVendorCallLogPayloads,
+	upsertVendorCallLogStarted,
 } from "./vendor-call-logs.repo";
 
 describe("vendor-call-logs sanitize", () => {
@@ -191,5 +193,99 @@ describe("canonical vendor-call identity", () => {
 				update: expect.objectContaining({ duration_ms: 60_000 }),
 			}),
 		);
+	});
+});
+
+// —— EXP-94 改进点 2：两段式写入规约（api-contract §4 #2，BR-94-6）——
+// request_id 仅出现在 upsert create 分支；update 分支一律不含该列。
+
+describe("vendor-call-logs request_id 两段式写入", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		prisma.vendor_api_call_logs.findUnique.mockResolvedValue(null);
+		prisma.vendor_api_call_logs.upsert.mockResolvedValue(undefined);
+	});
+
+	it("create 分支写入传入的 requestId（started）", async () => {
+		await upsertVendorCallLogStarted({} as never, {
+			userId: "user-1",
+			vendor: "muse",
+			taskId: "task-1",
+			requestId: "req-create-1",
+			nowIso: "2026-12-30T08:00:00.000Z",
+		});
+		const create = prisma.vendor_api_call_logs.upsert.mock.calls[0]?.[0]?.create;
+		expect(create.request_id).toBe("req-create-1");
+		const update = prisma.vendor_api_call_logs.upsert.mock.calls[0]?.[0]?.update;
+		expect(update).not.toHaveProperty("request_id");
+	});
+
+	it("create 分支未传 requestId → 写 NULL（worker/合成 context 行）", async () => {
+		await upsertVendorCallLogStarted({} as never, {
+			userId: "user-1",
+			vendor: "muse",
+			taskId: "task-2",
+			nowIso: "2026-12-30T08:00:00.000Z",
+		});
+		const create = prisma.vendor_api_call_logs.upsert.mock.calls[0]?.[0]?.create;
+		expect(create.request_id).toBeNull();
+	});
+
+	it("final create 分支写入 requestId；update 分支不含该列（重试/重复回调不覆盖）", async () => {
+		// 首次：行不存在 → create
+		await upsertVendorCallLogFinal({} as never, {
+			userId: "user-1",
+			vendor: "muse",
+			taskId: "task-3",
+			status: "failed",
+			errorMessage: "upstream 502",
+			requestId: "req-final-1",
+			nowIso: "2026-12-30T08:01:00.000Z",
+		});
+		expect(prisma.vendor_api_call_logs.upsert.mock.calls[0]?.[0]?.create.request_id).toBe("req-final-1");
+		expect(prisma.vendor_api_call_logs.upsert.mock.calls[0]?.[0]?.update).not.toHaveProperty("request_id");
+
+		// 重试/重复回调：行已存在 → update 分支（request_id 列不在 update 数据中 → DB 原值保留）
+		vi.clearAllMocks();
+		prisma.vendor_api_call_logs.findUnique.mockResolvedValue({
+			task_kind: "image",
+			status: "failed",
+			started_at: "2026-12-30T08:00:00.000Z",
+			request_id: "req-final-1",
+		});
+		prisma.vendor_api_call_logs.upsert.mockResolvedValue(undefined);
+		await upsertVendorCallLogFinal({} as never, {
+			userId: "user-1",
+			vendor: "muse",
+			taskId: "task-3",
+			status: "failed",
+			errorMessage: "upstream 502 retry",
+			requestId: "req-final-1",
+			nowIso: "2026-12-30T08:02:00.000Z",
+		});
+		expect(prisma.vendor_api_call_logs.upsert.mock.calls[0]?.[0]?.update).not.toHaveProperty("request_id");
+	});
+
+	it("payloads create 分支写入 requestId；update 分支不含该列", async () => {
+		await upsertVendorCallLogPayloads({} as never, {
+			userId: "user-1",
+			vendor: "muse",
+			taskId: "task-4",
+			request: { a: 1 },
+			upstreamResponse: { b: 2 },
+			requestId: "req-payloads-1",
+			nowIso: "2026-12-30T08:03:00.000Z",
+		});
+		expect(prisma.vendor_api_call_logs.upsert.mock.calls[0]?.[0]?.create.request_id).toBe("req-payloads-1");
+		expect(prisma.vendor_api_call_logs.upsert.mock.calls[0]?.[0]?.update).not.toHaveProperty("request_id");
+	});
+
+	it("listVendorCallLogsPage 投影携带 request_id（ranked.request_id 进 projected）", async () => {
+		prisma.$queryRaw
+			.mockResolvedValueOnce([{ total: 0n }])
+			.mockResolvedValueOnce([]);
+		await listVendorCallLogsPage({} as never, { page: 1, pageSize: 20 });
+		const projectedQuery = prisma.$queryRaw.mock.calls[1]?.[0] as { strings?: readonly string[] };
+		expect(projectedQuery.strings?.join(" ")).toContain("ranked.request_id");
 	});
 });

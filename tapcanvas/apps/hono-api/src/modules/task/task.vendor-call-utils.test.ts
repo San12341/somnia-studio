@@ -27,10 +27,21 @@ vi.mock("./vendor-call-logs.repo", () => ({
 import {
 	recordVendorCallFromTaskResult,
 	recordVendorCallLogFromTaskResult,
+	recordVendorCallPayloads,
+	resolveTaskTriggerRequestId,
 } from "./task.vendor-call-utils";
 
 const env = { DB: {}, JWT_SECRET: "test-secret" } as unknown as WorkerEnv;
-const context = { env } as unknown as AppContext;
+/** 共享 fixture：带变量存储的上下文（EXP-94 起 recordVendorCall* 读取上下文变量） */
+function buildStoredContext(vars: Record<string, unknown> = {}): AppContext {
+	const store = new Map<string, unknown>(Object.entries(vars));
+	return {
+		env,
+		get: (key: string) => store.get(key),
+		set: (key: string, value: unknown) => store.set(key, value),
+	} as unknown as AppContext;
+}
+const context = buildStoredContext();
 
 describe("task vendor-call billing identity", () => {
 	beforeEach(() => {
@@ -152,5 +163,86 @@ describe("task vendor-call billing identity", () => {
 		expect(mocks.resolveTeamCreditsCostForTask).not.toHaveBeenCalled();
 		expect(mocks.settleTeamCreditsOnSuccess).not.toHaveBeenCalled();
 		expect(mocks.releaseTeamCreditsOnFailure).not.toHaveBeenCalled();
+	});
+});
+
+// —— EXP-94 改进点 2：requestId 取值不变量与两段式透传（api-contract §4 #2/#3）——
+
+describe("resolveTaskTriggerRequestId 取值不变量（synthetic 禁入）", () => {
+	it("worker 读回显式值 → 使用读回值（优先级最高）", () => {
+		const c = buildStoredContext({
+			taskTriggerRequestId: "real-trigger-req",
+			requestId: "async-image:task_1", // synthetic，禁止进入取值链
+		});
+		expect(resolveTaskTriggerRequestId(c)).toBe("real-trigger-req");
+	});
+
+	it("worker 读回显式 null（诚实降级）→ null，synthetic requestId 不落入", () => {
+		const c = buildStoredContext({
+			taskTriggerRequestId: null,
+			requestId: "async-image:task_2",
+		});
+		expect(resolveTaskTriggerRequestId(c)).toBeNull();
+	});
+
+	it("真实请求 context（无显式置位）→ c.get(requestId)", () => {
+		const c = buildStoredContext({ requestId: "9f2e1d7c-real-uuid" });
+		expect(resolveTaskTriggerRequestId(c)).toBe("9f2e1d7c-real-uuid");
+	});
+
+	it("两值皆无 → null（不猜测）", () => {
+		const c = buildStoredContext({});
+		expect(resolveTaskTriggerRequestId(c)).toBeNull();
+	});
+});
+
+describe("recordVendorCall* 透传 requestId 至 upsert 入参", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.upsertVendorCallLogFinal.mockResolvedValue(undefined);
+		mocks.upsertVendorCallLogPayloads.mockResolvedValue(undefined);
+	});
+
+	it("终态写入携带解析出的 requestId", async () => {
+		const result = TaskResultSchema.parse({
+			id: "with-request-id-task",
+			kind: "image_to_video",
+			status: "failed",
+			assets: [],
+			raw: { failureReason: "upstream 502" },
+		});
+		const c = buildStoredContext({ requestId: "trigger-req-1" });
+		await recordVendorCallLogFromTaskResult(c, {
+			userId: "user-1",
+			vendor: "muse",
+			taskKind: "image_to_video",
+			result,
+		});
+		expect(mocks.upsertVendorCallLogFinal).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.objectContaining({ requestId: "trigger-req-1" }),
+		);
+	});
+
+	it("worker 显式 null → upsert 收到 requestId null（create 写 NULL）", async () => {
+		const result = TaskResultSchema.parse({
+			id: "null-request-id-task",
+			kind: "image_to_video",
+			status: "failed",
+			assets: [],
+			raw: { failureReason: "x" },
+		});
+		const c = buildStoredContext({ taskTriggerRequestId: null, requestId: "async-image:null-req-task" });
+		await recordVendorCallPayloads(c, {
+			userId: "user-1",
+			vendor: "muse",
+			taskId: "null-request-id-task",
+			request: { a: 1 },
+			upstreamResponse: { b: 2 },
+		});
+		expect(mocks.upsertVendorCallLogPayloads).toHaveBeenCalledWith(
+			expect.anything(),
+			expect.objectContaining({ requestId: null }),
+		);
 	});
 });

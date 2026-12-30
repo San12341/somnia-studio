@@ -1,0 +1,2072 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EXP-92 · 日志与监控 · 高保真交互稿 ui-design.html v6</title>
+<style>
+/* ============================================================
+   设计 Token —— 与 admin-web/src/styles/theme.css 完全同源
+   标注 ★ 的是本期新增建议 token（实现时追加到 theme.css）
+   ============================================================ */
+:root {
+  /* 主色与语义色（既有） */
+  --el-color-primary: #2563eb;
+  --el-color-primary-light-3: #60a5fa;
+  --el-color-primary-light-5: #93c5fd;
+  --el-color-primary-light-7: #bfdbfe;
+  --el-color-primary-light-8: #dbeafe;
+  --el-color-primary-light-9: #eff6ff;
+  --el-color-primary-dark-2: #1d4ed8;
+  --el-color-success: #10b981;
+  --el-color-warning: #f59e0b;
+  --el-color-danger: #ef4444;
+  --el-color-info: #64748b;
+  --el-border-radius-base: 8px;
+  --el-border-radius-small: 6px;
+
+  /* 表面与文字（既有） */
+  --surface-canvas: #f4f6f9;
+  --surface-card: #ffffff;
+  --surface-rail: #0f172a;
+  --surface-rail-hover: rgba(148, 163, 184, 0.12);
+  --surface-rail-active: rgba(37, 99, 235, 0.22);
+  --border-subtle: #e2e8f0;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #94a3b8;
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 1px rgba(15, 23, 42, 0.02);
+
+  /* ★ 新增建议：观测域语义色 */
+  --obs-degraded: #d97706;          /* 降级（no_account 等，介于正常与异常） */
+  --obs-degraded-bg: #fef3c7;
+  --obs-timeout: #ea580c;           /* 超时 */
+  --obs-timeout-bg: #ffedd5;
+  --obs-abort: #7c3aed;             /* 客户端中断标记 */
+  --obs-abort-bg: #ede9fe;
+  --obs-unknown: #64748b;           /* ★v5 未知/断链（信息缺失，非错误；v6 起用于断链说明区块条目） */
+  --obs-unknown-bg: #f1f5f9;
+  --obs-boundary-bg: #eff6ff;       /* 落库边界提示条 */
+  --obs-boundary-border: #bfdbfe;
+  --method-get: #0ea5e9;  --method-get-bg: #e0f2fe;
+  --method-post: #2563eb; --method-post-bg: #dbeafe;
+  --method-put: #d97706;  --method-put-bg: #fef3c7;
+  --method-del: #ef4444;  --method-del-bg: #fee2e2;
+
+  /* 字体 */
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* 间距（★ 建议固化为 spacing scale） */
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  font-family: var(--font-sans);
+  background: var(--surface-canvas);
+  color: var(--text-primary);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+button { font-family: inherit; }
+button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+.tabular-nums { font-variant-numeric: tabular-nums; }
+.mono-text { font-family: var(--font-mono); font-size: 12px; }
+
+/* ============ 原型控制条（非产品 UI，实现时忽略） ============ */
+.proto-bar {
+  position: sticky; top: 0; z-index: 300;
+  background: #1e1b34;
+  color: #e2e8f0;
+  padding: 8px 16px;
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  border-bottom: 2px solid #7c3aed;
+}
+.proto-bar__badge {
+  font-size: 10px; font-weight: 700; letter-spacing: .08em;
+  background: #7c3aed; color: #fff; padding: 3px 8px; border-radius: 4px;
+}
+.proto-bar__title { font-size: 12px; font-weight: 600; color: #c4b5fd; }
+.proto-group { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.proto-group__label { font-size: 11px; color: #94a3b8; margin-right: 2px; }
+.proto-btn {
+  border: 1px solid #4c4580; background: transparent; color: #cbd5e1;
+  font-size: 12px; padding: 4px 10px; border-radius: 6px; cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.proto-btn:hover { background: rgba(148,163,184,.15); color: #fff; }
+.proto-btn.is-on { background: #7c3aed; border-color: #7c3aed; color: #fff; font-weight: 600; }
+.proto-note { font-size: 11px; color: #8b85b8; margin-left: auto; }
+
+/* ============ Admin Shell（复刻 AdminLayout.vue） ============ */
+.admin-shell { display: flex; height: calc(100vh - 44px); overflow: hidden; }
+.admin-rail {
+  width: 224px; flex-shrink: 0; background: var(--surface-rail); color: #cbd5e1;
+  display: flex; flex-direction: column; border-right: 1px solid rgba(148,163,184,.12);
+}
+.admin-rail.is-collapsed { width: 64px; }
+.admin-brand {
+  height: 58px; padding: 0 16px; display: flex; align-items: center; gap: 10px;
+  border-bottom: 1px solid rgba(148,163,184,.12);
+}
+.admin-brand__mark {
+  width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0;
+  background: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
+  display: flex; align-items: center; justify-content: center;
+  color: #fff; font-weight: 700; font-size: 14px;
+}
+.admin-brand__text { display: flex; align-items: center; gap: 6px; overflow: hidden; }
+.admin-brand__name { font-size: 14px; font-weight: 700; color: #f8fafc; white-space: nowrap; }
+.admin-brand__badge {
+  font-size: 10px; font-weight: 700; letter-spacing: .06em; color: #93c5fd;
+  background: rgba(37,99,235,.25); padding: 2px 5px; border-radius: 4px;
+}
+.admin-nav { flex: 1; overflow-y: auto; padding: 12px 10px; display: flex; flex-direction: column; gap: 14px; }
+.admin-nav__group { display: flex; flex-direction: column; gap: 3px; }
+.admin-nav__group-label {
+  font-size: 11px; font-weight: 600; color: #64748b; letter-spacing: .04em; padding: 0 10px 4px;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.admin-nav__group-label .new-dot {
+  font-size: 9px; font-weight: 700; color: #93c5fd; background: rgba(37,99,235,.25);
+  padding: 1px 5px; border-radius: 3px; letter-spacing: .06em;
+}
+.admin-nav__item {
+  width: 100%; height: 38px; padding: 0 10px; border: none; border-radius: 8px;
+  background: transparent; color: #cbd5e1; display: flex; align-items: center; gap: 10px;
+  cursor: pointer; font-size: 13px; font-weight: 500; text-align: left;
+  transition: background .15s, color .15s; position: relative;
+}
+.admin-rail.is-collapsed .admin-nav__item { justify-content: center; padding: 0; }
+/* 折叠态与现状 AdminLayout.vue 对齐：v-if 移除文字 / 分组标签 / NEW 徽标（S5） */
+.admin-rail.is-collapsed .admin-nav__label,
+.admin-rail.is-collapsed .admin-nav__group-label,
+.admin-rail.is-collapsed .item-new { display: none; }
+.admin-nav__item:hover { background: var(--surface-rail-hover); color: #f8fafc; }
+.admin-nav__item.is-active { background: var(--surface-rail-active); color: #fff; }
+.admin-nav__icon { width: 17px; height: 17px; flex-shrink: 0; }
+.admin-nav__item .item-new {
+  margin-left: auto; font-size: 9px; font-weight: 700; color: #93c5fd;
+  background: rgba(37,99,235,.3); padding: 1px 4px; border-radius: 3px; letter-spacing: .05em;
+}
+.admin-rail__footer { padding: 10px; border-top: 1px solid rgba(148,163,184,.12); }
+
+.admin-main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--surface-canvas); }
+.admin-topbar {
+  height: 58px; flex-shrink: 0; padding: 0 24px; background: #fff;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex; align-items: center; justify-content: space-between;
+}
+.admin-breadcrumb { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-muted); }
+.admin-breadcrumb .sep { color: #cbd5e1; }
+.admin-breadcrumb .cur { color: var(--text-primary); font-weight: 600; }
+.admin-topbar__right { display: flex; align-items: center; gap: 10px; }
+.role-tag {
+  font-size: 11px; font-weight: 600; color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9); border: 1px solid var(--el-color-primary-light-7);
+  padding: 2px 8px; border-radius: 4px;
+}
+.admin-user-name { font-size: 13px; font-weight: 600; }
+.btn-logout {
+  border: none; background: none; color: var(--el-color-danger); font-size: 12px;
+  cursor: pointer; display: flex; align-items: center; gap: 4px; padding: 6px 8px;
+}
+.admin-content { flex: 1; overflow-y: auto; padding: 20px 24px 40px; }
+
+/* 窄屏演示模式（原型控制） */
+.admin-shell.is-narrow .admin-rail { width: 64px; }
+.admin-shell.is-narrow .admin-brand__text,
+.admin-shell.is-narrow .admin-nav__group-label,
+.admin-shell.is-narrow .admin-nav__label,
+.admin-shell.is-narrow .item-new { display: none; }
+.admin-shell.is-narrow .admin-nav__item { justify-content: center; padding: 0; }
+.admin-shell.is-narrow .admin-content-main { max-width: 760px; margin: 0 auto; }
+@media (max-width: 900px) {
+  .admin-rail { width: 64px; }
+  .admin-brand__text, .admin-nav__group-label, .admin-nav__label, .item-new { display: none; }
+  .admin-nav__item { justify-content: center; padding: 0; }
+  .admin-content { padding: 16px 14px 32px; }
+}
+
+/* ============ 通用组件（复刻 + 新增） ============ */
+.view { display: none; }
+.view.is-active { display: block; }
+.page-stack { display: flex; flex-direction: column; gap: 16px; }
+.page-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.page-toolbar-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.page-title { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+.page-subtitle { font-size: 12px; color: var(--text-muted); margin-top: 3px; }
+
+.surface-card {
+  background: var(--surface-card); border: 1px solid var(--border-subtle);
+  border-radius: 12px; box-shadow: var(--shadow-card); overflow: hidden;
+}
+.section-header {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 18px; border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap;
+}
+.section-title { font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.section-title .en { font-size: 11px; font-weight: 500; color: var(--text-muted); }
+.section-body { padding: 16px 18px; }
+
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 14px; }
+.kpi-card {
+  background: var(--surface-card); border: 1px solid var(--border-subtle); border-radius: 12px;
+  padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; box-shadow: var(--shadow-card);
+}
+.kpi-card__label { font-size: 12px; font-weight: 500; color: var(--text-secondary); display: flex; align-items: center; justify-content: space-between; }
+.kpi-card__value { font-size: 26px; font-weight: 700; line-height: 1.15; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.kpi-card__meta { font-size: 12px; color: var(--text-muted); display: flex; align-items: center; gap: 8px; }
+
+.btn {
+  border: 1px solid var(--border-subtle); background: #fff; color: var(--text-primary);
+  font-size: 12px; padding: 6px 12px; border-radius: 8px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px; transition: all .15s; font-weight: 500;
+}
+.btn:hover { border-color: var(--el-color-primary-light-5); color: var(--el-color-primary); }
+.btn--primary { background: var(--el-color-primary); border-color: var(--el-color-primary); color: #fff; }
+.btn--primary:hover { background: var(--el-color-primary-dark-2); color: #fff; }
+.btn--danger-plain { color: var(--el-color-danger); border-color: #fecaca; background: #fff; }
+.btn--danger-plain:hover { background: #fef2f2; border-color: var(--el-color-danger); color: var(--el-color-danger); }
+.btn--sm { padding: 4px 10px; font-size: 12px; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn.is-loading { pointer-events: none; opacity: .75; }
+.spinner {
+  width: 12px; height: 12px; border: 2px solid rgba(255,255,255,.35); border-top-color: #fff;
+  border-radius: 50%; animation: spin .8s linear infinite; display: inline-block;
+}
+.btn--ghost.is-loading .spinner { border-color: rgba(37,99,235,.25); border-top-color: var(--el-color-primary); }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.seg { display: inline-flex; background: #f1f5f9; border-radius: 8px; padding: 2px; gap: 2px; }
+.seg__item {
+  border: none; background: transparent; font-size: 12px; color: var(--text-secondary);
+  padding: 5px 12px; border-radius: 6px; cursor: pointer; font-weight: 500; transition: all .15s;
+}
+.seg__item.is-on { background: #fff; color: var(--el-color-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(15,23,42,.08); }
+
+.chip {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600;
+  padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+}
+.chip--ok      { color: #047857; background: #d1fae5; }
+.chip--err     { color: #b91c1c; background: #fee2e2; }
+.chip--warn    { color: #b45309; background: #fef3c7; }
+.chip--info    { color: #1d4ed8; background: #dbeafe; }
+.chip--degraded{ color: var(--obs-degraded); background: var(--obs-degraded-bg); }
+.chip--timeout { color: var(--obs-timeout); background: var(--obs-timeout-bg); }
+.chip--abort   { color: var(--obs-abort); background: var(--obs-abort-bg); }
+.chip--idle    { color: var(--text-muted); background: #f1f5f9; }
+.method-tag { font-family: var(--font-mono); font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 5px; }
+.method-get  { color: var(--method-get);  background: var(--method-get-bg); }
+.method-post { color: var(--method-post); background: var(--method-post-bg); }
+.method-put  { color: var(--method-put);  background: var(--method-put-bg); }
+.method-del  { color: var(--method-del);  background: var(--method-del-bg); }
+
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+.dot--ok { background: var(--el-color-success); }
+.dot--err { background: var(--el-color-danger); }
+.dot--warn { background: var(--obs-degraded); }
+.dot--timeout { background: var(--obs-timeout); }
+.dot--muted { background: #cbd5e1; }
+.dot--pulse { animation: pulse 2s ease-in-out infinite; }
+@keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(16,185,129,.35);} 50% { box-shadow: 0 0 0 5px rgba(16,185,129,0);} }
+
+/* 提示条 */
+.alert-note {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px;
+  background: var(--obs-boundary-bg); border: 1px solid var(--obs-boundary-border);
+  border-radius: 10px; font-size: 12px; color: #1e40af; line-height: 1.6;
+}
+.alert-note svg { flex-shrink: 0; margin-top: 1px; }
+.alert-warn {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+  padding: 10px 14px; background: #fffbeb; border: 1px solid #fde68a;
+  border-radius: 10px; font-size: 12px; color: #92400e; line-height: 1.6;
+}
+.alert-danger-note {
+  padding: 10px 14px; background: #fef2f2; border: 1px solid #fecaca;
+  border-radius: 10px; font-size: 12px; color: #991b1b; line-height: 1.6;
+}
+.alert-readonly {
+  display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+  background: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 10px;
+  font-size: 12px; color: var(--text-secondary);
+}
+
+/* 表格 */
+.table-wrap { overflow-x: auto; }
+table.data { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 680px; }
+table.data th {
+  text-align: left; font-weight: 600; font-size: 12px; color: var(--text-secondary);
+  background: #f8fafc; padding: 9px 12px; border-bottom: 1px solid var(--border-subtle); white-space: nowrap;
+}
+table.data td { padding: 9px 12px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
+table.data tbody tr { cursor: pointer; transition: background .12s; }
+table.data tbody tr:hover { background: #f8fafc; }
+table.data tbody tr.is-static, table.data tbody tr.is-static:hover { cursor: default; background: transparent; }
+.t-num { font-variant-numeric: tabular-nums; }
+.t-slow { color: var(--el-color-danger); font-weight: 700; }
+.t-muted { color: var(--text-muted); }
+.t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+
+/* 筛选栏 */
+.filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.filter-field { display: flex; align-items: center; gap: 6px; }
+.filter-field > label, .filter-field > .filter-label { font-size: 12px; color: var(--text-secondary); white-space: nowrap; }
+.f-input, .f-select {
+  border: 1px solid var(--border-subtle); border-radius: 8px; background: #fff;
+  font-size: 12px; color: var(--text-primary); padding: 6px 10px; font-family: inherit;
+}
+.f-input { width: 150px; }
+.f-input:focus, .f-select:focus { border-color: var(--el-color-primary); }
+.f-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-secondary); cursor: pointer; }
+.f-check input { accent-color: var(--el-color-primary); width: 14px; height: 14px; }
+
+/* 分页 */
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 18px; flex-wrap: wrap; }
+.pager__info { font-size: 12px; color: var(--text-muted); }
+.pager__btns { display: flex; align-items: center; gap: 4px; }
+.pg-btn {
+  min-width: 28px; height: 28px; border: 1px solid var(--border-subtle); background: #fff;
+  border-radius: 6px; font-size: 12px; color: var(--text-secondary); cursor: pointer;
+}
+.pg-btn.is-on { background: var(--el-color-primary); border-color: var(--el-color-primary); color: #fff; font-weight: 600; }
+.pg-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+/* Tabs */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border-subtle); padding: 0 18px; }
+.tab {
+  border: none; background: none; font-size: 13px; font-weight: 500; color: var(--text-secondary);
+  padding: 12px 14px; cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
+  display: flex; align-items: center; gap: 6px;
+}
+.tab.is-on { color: var(--el-color-primary); font-weight: 600; border-bottom-color: var(--el-color-primary); }
+.tab .cnt { font-size: 11px; color: var(--text-muted); background: #f1f5f9; border-radius: 999px; padding: 1px 7px; }
+.tab.is-on .cnt { color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+.tab-pane { display: none; }
+.tab-pane.is-on { display: block; }
+
+/* 骨架屏 */
+.skel-block { display: none; }
+[data-state="loading"] .real-block { display: none !important; }
+[data-state="loading"] .skel-block { display: block; }
+.skel {
+  background: linear-gradient(90deg, #f1f5f9 25%, #e8edf3 50%, #f1f5f9 75%);
+  background-size: 200% 100%; animation: shimmer 1.3s infinite; border-radius: 6px;
+}
+@keyframes shimmer { to { background-position: -200% 0; } }
+.skel-line { height: 12px; margin-bottom: 10px; }
+.skel-line.w40 { width: 40%; } .skel-line.w60 { width: 60%; } .skel-line.w80 { width: 80%; }
+.skel-card { height: 86px; margin-bottom: 12px; }
+.skel-row { height: 38px; margin-bottom: 8px; }
+
+/* 空态 / 错误态 */
+.state-block { display: none; padding: 44px 24px; text-align: center; }
+[data-state="empty"] .real-block { display: none !important; }
+[data-state="empty"] .state-empty { display: block; }
+/* ★v6 拆分：emptyById = 按 ID 精确查询 404（design §6.5，与列表空态两场景不得混用文案） */
+[data-state="emptyById"] .real-block { display: none !important; }
+[data-state="emptyById"] .state-empty-byid { display: block; }
+[data-state="error"] .real-block { display: none !important; }
+[data-state="error"] .state-error { display: block; }
+.state-icon { margin: 0 auto 12px; width: 48px; height: 48px; border-radius: 12px; display: flex; align-items: center; justify-content: center; }
+.state-icon--empty { background: #f1f5f9; color: var(--text-muted); }
+.state-icon--error { background: #fef2f2; color: var(--el-color-danger); }
+.state-title { font-size: 13.5px; font-weight: 600; color: var(--text-primary); margin-bottom: 6px; }
+.state-desc { font-size: 12px; color: var(--text-muted); line-height: 1.7; max-width: 420px; margin: 0 auto 14px; }
+
+/* ★v6 按 ID 无命中空态引导（design §6.5）：未命中原因 + 排查命令模板卡片 */
+.miss-reasons { text-align: left; max-width: 460px; margin: 0 auto 16px; padding: 0; list-style: none; }
+.miss-reasons li { display: flex; gap: 8px; font-size: 12px; color: var(--text-secondary); line-height: 1.7; padding: 4px 0; }
+.miss-reasons li svg { flex-shrink: 0; margin-top: 3px; color: var(--text-muted); }
+.cmd-card {
+  max-width: 640px; margin: 0 auto 18px; text-align: left; border: 1px solid var(--border-subtle);
+  border-radius: 10px; background: #fbfcfe; overflow: hidden;
+}
+.cmd-card__head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 14px; border-bottom: 1px solid var(--border-subtle); background: #fff;
+}
+.cmd-card__title { font-size: 12.5px; font-weight: 700; display: flex; align-items: center; gap: 7px; color: var(--text-primary); }
+.cmd-card__title svg { color: var(--el-color-info); }
+.cmd-card__hint { font-size: 11px; color: var(--text-muted); }
+.cmd-card__code {
+  margin: 0; padding: 12px 14px; background: var(--surface-rail); color: #cbd5e1;
+  font-family: var(--font-mono); font-size: 11.5px; line-height: 1.8;
+  white-space: pre-wrap; word-break: break-word; overflow-x: auto;
+}
+.cmd-card__code .cmt { color: #64748b; }
+.cmd-ph {
+  color: #fbbf24; background: rgba(251, 191, 36, 0.14); border: 1px dashed rgba(251, 191, 36, 0.5);
+  border-radius: 4px; padding: 0 4px; font-style: normal; white-space: nowrap;
+}
+.cmd-card__legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 9px 14px; border-top: 1px solid var(--border-subtle); background: #fff; }
+.cmd-card__legend span { font-size: 11px; color: var(--text-muted); }
+.copy-btn {
+  display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border-subtle);
+  background: #fff; color: var(--text-secondary); border-radius: 7px; padding: 5px 10px;
+  font-size: 11.5px; font-weight: 600; cursor: pointer; flex-shrink: 0;
+}
+.copy-btn:hover { border-color: var(--el-color-primary-light-5); color: var(--el-color-primary); }
+.copy-btn.is-copied { border-color: var(--el-color-success); color: var(--el-color-success); }
+.cmd-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.cmd-row .copy-btn { margin-top: 6px; }
+
+/* ★v6 trace 详情「下游链路说明」区块（design §6.6）：时间线后恒渲染的静态区块 */
+.dl-link-block { margin-top: 18px; border: 1px dashed var(--obs-unknown); border-radius: 10px; background: #f8fafc; overflow: hidden; }
+.dl-link-block__head {
+  display: flex; align-items: center; gap: 7px; padding: 10px 14px;
+  font-size: 12.5px; font-weight: 700; color: var(--text-secondary);
+  border-bottom: 1px dashed var(--border-subtle); background: #fff;
+}
+.dl-link-block__head svg { color: var(--obs-unknown); flex-shrink: 0; }
+.dl-link-block__note { font-size: 11.5px; color: var(--text-muted); line-height: 1.7; padding: 10px 14px 6px; text-align: left; }
+.dl-link-item { display: flex; gap: 8px; padding: 7px 14px; font-size: 11.5px; color: var(--text-secondary); line-height: 1.6; text-align: left; }
+.dl-link-item .chip--unknown { flex-shrink: 0; margin-top: 1px; }
+.dl-link-item__name { font-weight: 600; color: var(--text-secondary); }
+.dl-link-foot { padding: 6px 14px 12px; font-size: 11px; color: var(--text-muted); text-align: left; }
+/* ★v6 「已关联」行：仅当 events 存在 task:vendor:dispatch 时渲染（design §6.6 机器判定） */
+.assoc-row {
+  margin-top: 16px; display: flex; gap: 8px; align-items: baseline; text-align: left;
+  font-size: 11.5px; color: var(--text-secondary); line-height: 1.7;
+  background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 9px 12px;
+}
+.assoc-row .chip--ok { flex-shrink: 0; }
+
+/* 区块级降级（FR-M6） */
+.degradable .degrade-panel { display: none; }
+.degradable.is-degraded .degrade-target { display: none; }
+.degradable.is-degraded .degrade-panel { display: block; }
+/* M1：趋势数据源未配置（REDIS_URL 未设）空态 */
+#mf-trend-card .trend-unconfig { display: none; }
+#mf-trend-card .trend-main { display: block; }
+#mf-trend-card.is-unconfig .trend-main { display: none; }
+#mf-trend-card.is-unconfig .trend-unconfig { display: block; }
+
+/* 服务实例卡 */
+.svc-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+@media (max-width: 1100px) { .svc-grid { grid-template-columns: repeat(2, 1fr); } }
+.two-col { display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px; }
+@media (max-width: 1100px) { .two-col { grid-template-columns: 1fr; } }
+.svc-card {
+  border: 1px solid var(--border-subtle); border-radius: 10px; padding: 12px 14px;
+  display: flex; flex-direction: column; gap: 8px; background: #fff;
+}
+.svc-card__top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.svc-card__name { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 7px; }
+.svc-card__meta { font-size: 11.5px; color: var(--text-secondary); line-height: 1.7; }
+.svc-card__meta .mono-text { font-size: 11px; color: var(--text-muted); }
+/* B1：单目标 error/timeout 仅标错单卡（对齐探针页 museDown），不隐藏其余实例卡 */
+.svc-card.is-err { border-color: rgba(239,68,68,.45); background: #fef2f2; }
+
+/* 迷你 KPI（摘要条内） */
+.mini-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+@media (max-width: 900px) { .mini-kpis { grid-template-columns: repeat(2, 1fr); } }
+.mini-kpi { border: 1px solid var(--border-subtle); border-radius: 10px; padding: 12px 14px; background: #fff; }
+.mini-kpi__label { font-size: 11.5px; color: var(--text-secondary); margin-bottom: 5px; }
+.mini-kpi__value { font-size: 21px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.mini-kpi__sub { font-size: 11px; color: var(--text-muted); margin-top: 4px; }
+
+/* 图表 */
+.chart-legend { display: flex; align-items: center; gap: 16px; font-size: 11.5px; color: var(--text-secondary); }
+.chart-legend .key { display: inline-flex; align-items: center; gap: 5px; }
+.chart-legend .swatch { width: 10px; height: 10px; border-radius: 3px; }
+.chart-legend .line-key { width: 16px; height: 2px; background: #ef4444; border-radius: 1px; position: relative; }
+.chart-legend .line-key::after { content:''; position: absolute; left: 6px; top: -2px; width: 6px; height: 6px; border-radius: 50%; background: #ef4444; }
+.chart-box svg { display: block; width: 100%; height: auto; }
+.chart-foot { font-size: 11px; color: var(--text-muted); display: flex; gap: 14px; flex-wrap: wrap; }
+
+/* 探针行 */
+.probe-row {
+  display: flex; align-items: center; gap: 12px; padding: 11px 16px;
+  border-bottom: 1px solid #f1f5f9; flex-wrap: wrap;
+}
+.probe-row:last-child { border-bottom: none; }
+.probe-row__main { flex: 1; min-width: 220px; }
+.probe-row__name { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.probe-row__ep { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+.probe-row__lat { font-size: 12.5px; font-variant-numeric: tabular-nums; min-width: 84px; text-align: right; }
+.probe-row__info { font-size: 11.5px; color: var(--text-secondary); min-width: 200px; flex: 1.4; line-height: 1.6; }
+.probe-group-label {
+  font-size: 11px; font-weight: 700; letter-spacing: .05em; color: var(--text-muted);
+  padding: 10px 16px 4px; text-transform: uppercase;
+}
+.probe-row.is-disabled { opacity: .55; }
+.probe-row.is-flash .dot { animation: probeFlash .9s ease 2; }
+@keyframes probeFlash { 0%,100% { transform: scale(1);} 50% { transform: scale(1.7);} }
+
+/* 历史列表 */
+.hist-item {
+  display: flex; align-items: center; gap: 12px; padding: 10px 16px;
+  border-bottom: 1px solid #f1f5f9; font-size: 12px; flex-wrap: wrap;
+}
+.hist-item:last-child { border-bottom: none; }
+.hist-item__time { color: var(--text-secondary); font-variant-numeric: tabular-nums; min-width: 130px; }
+.hist-item__dur { color: var(--text-muted); min-width: 60px; }
+.hist-item__new { font-size: 10px; font-weight: 700; color: var(--el-color-success); background: #d1fae5; padding: 1px 6px; border-radius: 3px; display: none; }
+.hist-item.is-new .hist-item__new { display: inline; }
+
+/* 抽屉 */
+.drawer-backdrop, .modal-backdrop {
+  position: fixed; inset: 0; background: rgba(15,23,42,.4); z-index: 400;
+  opacity: 0; pointer-events: none; transition: opacity .2s;
+}
+.drawer-backdrop.is-open, .modal-backdrop.is-open { opacity: 1; pointer-events: auto; }
+.drawer {
+  position: fixed; top: 0; right: -520px; width: 520px; max-width: 92vw; height: 100vh; z-index: 401;
+  background: #fff; box-shadow: -12px 0 32px rgba(15,23,42,.16);
+  transition: right .25s ease; display: flex; flex-direction: column;
+}
+.drawer.is-open { right: 0; }
+.drawer__head {
+  padding: 16px 20px; border-bottom: 1px solid var(--border-subtle);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.drawer__title { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.drawer__body { flex: 1; overflow-y: auto; padding: 18px 20px 32px; }
+.drawer__close { border: none; background: #f1f5f9; width: 28px; height: 28px; border-radius: 8px; cursor: pointer; font-size: 14px; color: var(--text-secondary); }
+.dl { display: grid; grid-template-columns: 118px 1fr; gap: 8px 14px; font-size: 12.5px; margin-bottom: 18px; }
+.dl dt { color: var(--text-muted); }
+.dl dd { margin: 0; color: var(--text-primary); word-break: break-all; }
+.timeline { position: relative; padding-left: 20px; }
+.timeline::before { content: ''; position: absolute; left: 5px; top: 6px; bottom: 6px; width: 2px; background: var(--el-color-primary-light-7); border-radius: 1px; }
+.tl-item { position: relative; padding-bottom: 16px; }
+.tl-item:last-child { padding-bottom: 0; }
+.tl-item::before {
+  content: ''; position: absolute; left: -19px; top: 4px; width: 10px; height: 10px;
+  border-radius: 50%; background: #fff; border: 2px solid var(--el-color-primary);
+}
+.tl-item.is-err::before { border-color: var(--el-color-danger); }
+.tl-item.is-abort::before { border-color: var(--obs-abort); }
+/* ★v6 断链呈现 = 时间线后静态「下游链路说明」区块（design §6.6），事件节点不再承载断链标注；
+   --obs-unknown 虚线/chip 视觉 token 复用于区块条目（见 .dl-link-block / .chip--unknown） */
+.chip--unknown {
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px;
+  border: 1px dashed var(--obs-unknown); color: var(--obs-unknown); background: var(--obs-unknown-bg);
+  font-size: 10.5px; font-weight: 600; line-height: 1.6;
+}
+/* ★v5 「无下游调用」对照块：中性无边框说明，与断链跳（虚线 + 徽标）视觉区分 */
+.tl-none {
+  font-size: 11.5px; color: var(--text-muted); background: #f8fafc; border-radius: 8px;
+  padding: 8px 12px; display: flex; align-items: center; gap: 8px; line-height: 1.6;
+}
+.tl-item__stage { font-size: 12.5px; font-weight: 600; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.tl-item__t { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; font-weight: 500; }
+.tl-item__desc { font-size: 11.5px; color: var(--text-secondary); margin-top: 3px; line-height: 1.6; }
+.json-viewer {
+  margin: 0; padding: 12px 14px; background: var(--surface-rail); color: #e2e8f0;
+  border-radius: 8px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.55;
+  overflow: auto; max-height: 260px; white-space: pre-wrap; word-break: break-word;
+}
+.truncate-tag {
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 8px;
+  background: var(--obs-abort-bg); color: var(--obs-abort); font-size: 11.5px; font-weight: 600;
+}
+
+/* 确认弹窗 */
+.modal {
+  position: fixed; z-index: 401; top: 50%; left: 50%; transform: translate(-50%,-46%) scale(.97);
+  width: 400px; max-width: 90vw; background: #fff; border-radius: 14px;
+  box-shadow: 0 20px 50px rgba(15,23,42,.25); opacity: 0; pointer-events: none;
+  transition: all .18s ease; padding: 20px 22px;
+}
+.modal.is-open { opacity: 1; pointer-events: auto; transform: translate(-50%,-50%) scale(1); }
+.modal__title { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.modal__body { font-size: 12.5px; color: var(--text-secondary); line-height: 1.7; margin-bottom: 6px; }
+.modal__scope {
+  margin-top: 10px; padding: 9px 12px; border-radius: 8px; font-size: 12px; line-height: 1.6;
+}
+.modal__scope--one { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
+.modal__scope--all { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+.modal__foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.btn--danger-solid { background: var(--el-color-danger); border-color: var(--el-color-danger); color: #fff; }
+.btn--danger-solid:hover { background: #dc2626; color: #fff; }
+
+/* 自动刷新指示 */
+.autofresh { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-muted); }
+.autofresh .ring {
+  width: 14px; height: 14px; border-radius: 50%; border: 2px solid #e2e8f0; position: relative;
+}
+.autofresh .ring::after {
+  content: ''; position: absolute; inset: -2px; border-radius: 50%;
+  border: 2px solid transparent; border-top-color: var(--el-color-primary);
+  animation: spin 30s linear infinite;
+}
+.is-narrowdemo-note { display: none; }
+
+/* 403 视图 */
+.forbidden-wrap { max-width: 460px; margin: 60px auto; text-align: center; }
+.forbidden-icon {
+  width: 72px; height: 72px; margin: 0 auto 18px; border-radius: 20px;
+  background: #fee2e2; color: var(--el-color-danger);
+  display: flex; align-items: center; justify-content: center;
+}
+
+/* 设计说明 */
+.spec-h { font-size: 15px; font-weight: 700; margin: 26px 0 12px; display: flex; align-items: center; gap: 8px; }
+.spec-h:first-child { margin-top: 0; }
+.spec-h .tag-v { font-size: 10px; font-weight: 700; background: var(--el-color-primary-light-9); color: var(--el-color-primary); padding: 2px 7px; border-radius: 4px; }
+table.spec { width: 100%; border-collapse: collapse; font-size: 12px; background: #fff; border: 1px solid var(--border-subtle); border-radius: 10px; overflow: hidden; }
+table.spec th { background: #f8fafc; text-align: left; padding: 8px 12px; font-size: 11.5px; color: var(--text-secondary); border-bottom: 1px solid var(--border-subtle); }
+table.spec td { padding: 8px 12px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+.swatch-cell { display: inline-flex; align-items: center; gap: 8px; }
+.swatch-cell i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; border: 1px solid rgba(15,23,42,.1); }
+code.inline { font-family: var(--font-mono); font-size: 11px; background: #f1f5f9; padding: 1px 6px; border-radius: 4px; color: #334155; }
+
+/* NEW 徽标（设计标注，实现时移除） */
+.new-flag {
+  font-size: 10px; font-weight: 700; letter-spacing: .05em; color: var(--el-color-primary);
+  background: var(--el-color-primary-light-8); border: 1px dashed var(--el-color-primary-light-5);
+  padding: 1px 7px; border-radius: 4px; vertical-align: middle;
+}
+.enhance-outline { outline: 2px dashed var(--el-color-primary-light-5); outline-offset: 4px; border-radius: 14px; }
+.dim-existing { opacity: .55; }
+.dim-existing-note { font-size: 11px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; }
+</style>
+</head>
+<body>
+
+<!-- ===================== 原型控制条（非产品 UI） ===================== -->
+<div class="proto-bar">
+  <span class="proto-bar__badge">PROTOTYPE</span>
+  <span class="proto-bar__title">EXP-92 · ui-design.html v6</span>
+  <div class="proto-group" id="protoViews">
+    <span class="proto-group__label">页面</span>
+    <button class="proto-btn is-on" data-view="monitoring">监控看板</button>
+    <button class="proto-btn" data-view="requests">请求日志</button>
+    <button class="proto-btn" data-view="tasks">任务跟踪</button>
+    <button class="proto-btn" data-view="health">健康探针</button>
+    <button class="proto-btn" data-view="dashboard">运营总览增强</button>
+    <button class="proto-btn" data-view="forbidden">无权限态</button>
+    <button class="proto-btn" data-view="spec">设计说明</button>
+  </div>
+  <div class="proto-group" id="protoStates">
+    <span class="proto-group__label">状态</span>
+    <!-- 动态填充 -->
+  </div>
+  <div class="proto-group">
+    <span class="proto-group__label">断点</span>
+    <button class="proto-btn is-on" data-bp="wide">桌面 ≥1100</button>
+    <button class="proto-btn" data-bp="narrow">窄屏演示</button>
+  </div>
+  <span class="proto-note">紫色虚线框 / NEW 徽标为设计标注，实现时移除</span>
+</div>
+
+<!-- ===================== Admin Shell ===================== -->
+<div class="admin-shell" id="shell">
+  <aside class="admin-rail" id="rail">
+    <div class="admin-brand">
+      <div class="admin-brand__mark">S</div>
+      <div class="admin-brand__text">
+        <div class="admin-brand__name">Somnia Studio</div>
+        <div class="admin-brand__badge">ADMIN</div>
+      </div>
+    </div>
+    <nav class="admin-nav" aria-label="管理导航">
+      <div class="admin-nav__group">
+        <div class="admin-nav__group-label">概览</div>
+        <button type="button" class="admin-nav__item" data-nav="dashboard">
+          <svg class="admin-nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M7 14v-3M12 14V8M17 14v-5"/></svg>
+          <span class="admin-nav__label">运营总览</span>
+        </button>
+      </div>
+      <div class="admin-nav__group">
+        <div class="admin-nav__group-label">日志与监控 <span class="new-dot">NEW</span></div>
+        <button type="button" class="admin-nav__item is-active" data-nav="monitoring">
+          <svg class="admin-nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 15a8 8 0 1 1 16 0"/><path d="M12 15l3.5-4.5"/><path d="M3 18h18"/></svg>
+          <span class="admin-nav__label">监控看板</span><span class="item-new">NEW</span>
+        </button>
+        <button type="button" class="admin-nav__item" data-nav="requests">
+          <svg class="admin-nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4"/><path d="M10 12h5M10 16h5"/></svg>
+          <span class="admin-nav__label">请求日志</span><span class="item-new">NEW</span>
+        </button>
+        <button type="button" class="admin-nav__item" data-nav="tasks">
+          <svg class="admin-nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>
+          <span class="admin-nav__label">任务跟踪</span><span class="item-new">NEW</span>
+        </button>
+        <button type="button" class="admin-nav__item" data-nav="health">
+          <svg class="admin-nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h4l2.5-6 4 12 2.5-6h5"/></svg>
+          <span class="admin-nav__label">健康探针</span><span class="item-new">NEW</span>
+        </button>
+      </div>
+      <div class="admin-nav__group">
+        <div class="admin-nav__group-label">号池与模型</div>
+        <button type="button" class="admin-nav__item" tabindex="-1">
+          <svg class="admin-nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+          <span class="admin-nav__label">Muse 号池</span>
+        </button>
+        <button type="button" class="admin-nav__item" tabindex="-1">
+          <svg class="admin-nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1.2"/><circle cx="4" cy="12" r="1.2"/><circle cx="4" cy="18" r="1.2"/></svg>
+          <span class="admin-nav__label">队列与任务</span>
+        </button>
+        <button type="button" class="admin-nav__item" tabindex="-1">
+          <svg class="admin-nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v4.5l3 2"/></svg>
+          <span class="admin-nav__label">模型与定价</span>
+        </button>
+      </div>
+      <div class="admin-nav__group">
+        <div class="admin-nav__group-label">用户与商业</div>
+        <button type="button" class="admin-nav__item" tabindex="-1">
+          <svg class="admin-nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1.5-3.5 4-5 7-5s5.5 1.5 7 5"/></svg>
+          <span class="admin-nav__label">用户与积分</span>
+        </button>
+        <button type="button" class="admin-nav__item" tabindex="-1">
+          <svg class="admin-nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8h16l-1.5 12h-13z"/><path d="M8.5 8a3.5 3.5 0 0 1 7 0"/></svg>
+          <span class="admin-nav__label">套餐与团队</span>
+        </button>
+        <button type="button" class="admin-nav__item" tabindex="-1">
+          <svg class="admin-nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="10" rx="1.5"/><path d="M12 10V4l-1.5 3"/><path d="M4 14h16"/></svg>
+          <span class="admin-nav__label">签到与裂变</span>
+        </button>
+      </div>
+      <div class="admin-nav__group">
+        <div class="admin-nav__group-label">平台治理</div>
+        <button type="button" class="admin-nav__item" tabindex="-1">
+          <svg class="admin-nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span class="admin-nav__label">内容与能力</span>
+        </button>
+        <button type="button" class="admin-nav__item" tabindex="-1">
+          <svg class="admin-nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
+          <span class="admin-nav__label">通知与会话</span>
+        </button>
+      </div>
+    </nav>
+    <div class="admin-rail__footer">
+      <button type="button" class="admin-nav__item" id="collapseBtn">
+        <svg class="admin-nav__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 12h16M4 12l4-4M4 12l4 4"/></svg>
+        <span class="admin-nav__label">收起导航</span>
+      </button>
+    </div>
+  </aside>
+
+  <div class="admin-main">
+    <header class="admin-topbar">
+      <div class="admin-breadcrumb" id="breadcrumb">
+        <span id="bcGroup">日志与监控</span><span class="sep">/</span><span class="cur" id="bcTitle">监控看板</span>
+      </div>
+      <div class="admin-topbar__right">
+        <span class="role-tag">admin</span>
+        <span class="admin-user-name">小名</span>
+        <button type="button" class="btn-logout">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+          退出
+        </button>
+      </div>
+    </header>
+
+    <main class="admin-content">
+      <div class="admin-content-main">
+
+        <!-- ============ V1 监控看板 /monitoring ============ -->
+        <section class="view is-active" id="view-monitoring" data-state="normal" aria-label="监控看板">
+          <div class="page-stack">
+            <div class="page-toolbar">
+              <div>
+                <div class="page-title">监控看板</div>
+                <div class="page-subtitle">服务运行 · 请求趋势 · 上游健康 · 号池队列，一屏总览</div>
+              </div>
+              <div class="page-toolbar-group">
+                <span class="autofresh"><span class="ring"></span>自动刷新 · 30s（<span id="mf-count">18</span>s 后）</span>
+                <button class="btn" id="mf-refresh">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>
+                  手动刷新
+                </button>
+              </div>
+            </div>
+
+            <!-- FR-M1 服务实例状态（B1：降级拆两层——端点整体失败整卡降级；单目标 error/timeout 仅单卡标错，对齐探针页 museDown） -->
+            <div class="surface-card degradable" id="mf-svc-card">
+              <div class="section-header">
+                <div class="section-title">服务实例状态 <span class="en">FR-M1 · 与健康探针共用数据端点</span></div>
+                <span class="chip chip--ok" id="mf-svc-head"><span class="dot dot--ok"></span>5 实例可达</span>
+              </div>
+              <div class="section-body">
+                <div class="svc-grid degrade-target real-block">
+                  <div class="svc-card">
+                    <div class="svc-card__top"><span class="svc-card__name"><span class="dot dot--ok dot--pulse"></span>muse2api</span><span class="chip chip--ok">就绪</span></div>
+                    <div class="svc-card__meta">v1.6.20 · uptime <span class="mono-text">3d 4h</span><br>启用账号 3 · 浏览器运行中</div>
+                  </div>
+                  <div class="svc-card">
+                    <div class="svc-card__top"><span class="svc-card__name"><span class="dot dot--ok dot--pulse"></span>tapcanvas-api</span><span class="chip chip--ok">正常</span></div>
+                    <div class="svc-card__meta">v0.9.3 · <span class="mono-text">a1b2c3d</span><br>uptime <span class="mono-text">2d 13h</span> · pid 4821</div>
+                  </div>
+                  <div class="svc-card">
+                    <div class="svc-card__top"><span class="svc-card__name"><span class="dot dot--ok"></span>PostgreSQL 15</span><span class="chip chip--ok">连接正常</span></div>
+                    <div class="svc-card__meta">hono-api 连接代判<br>pgvector 已启用</div>
+                  </div>
+                  <div class="svc-card">
+                    <div class="svc-card__top"><span class="svc-card__name"><span class="dot dot--ok"></span>Redis</span><span class="chip chip--ok">连接正常</span></div>
+                    <div class="svc-card__meta">hono-api 连接代判<br>分钟桶聚合写入中</div>
+                  </div>
+                  <div class="svc-card">
+                    <div class="svc-card__top"><span class="svc-card__name"><span class="dot dot--ok"></span>agents-bridge</span><span class="chip chip--ok">正常</span></div>
+                    <div class="svc-card__meta">v0.4.1 · uptime <span class="mono-text">1d 8h</span><br><span class="mono-text">127.0.0.1:8799</span></div>
+                  </div>
+                </div>
+                <div class="degrade-panel alert-warn">
+                  <span>⚠ 服务状态端点不可用（hono-api 内部错误）：5 个实例状态暂无法获取。其余区块不受影响，可点击重试。仅 muse2api 单目标超时 / 错误时，仅该实例卡标错，其余实例照常展示。</span>
+                  <button class="btn btn--sm" onclick="blockRetry(this)">重试</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- FR-M2 请求趋势 -->
+            <div class="surface-card" id="mf-trend-card">
+              <div class="section-header">
+                <div class="section-title">请求趋势 <span class="en">FR-M2 · Redis 分钟级聚合计数</span></div>
+                <div class="page-toolbar-group">
+                  <div class="seg" id="trendRange" role="group" aria-label="时间范围">
+                    <button class="seg__item" data-range="1h" aria-pressed="false">近 1h</button>
+                    <button class="seg__item is-on" data-range="24h" aria-pressed="true">近 24h</button>
+                    <button class="seg__item" data-range="7d" aria-pressed="false">近 7d</button>
+                  </div>
+                </div>
+              </div>
+              <div class="section-body trend-main">
+                <div class="mini-kpis" style="margin-bottom:14px" id="trendKpis">
+                  <div class="mini-kpi"><div class="mini-kpi__label">请求量</div><div class="mini-kpi__value" id="kpi-total">—</div><div class="mini-kpi__sub">分钟桶求和</div></div>
+                  <div class="mini-kpi"><div class="mini-kpi__label">错误率</div><div class="mini-kpi__value" id="kpi-err">—</div><div class="mini-kpi__sub">5xx + 中断 / 总数</div></div>
+                  <div class="mini-kpi"><div class="mini-kpi__label">慢请求数</div><div class="mini-kpi__value" id="kpi-slow">—</div><div class="mini-kpi__sub">≥ 30,000 ms</div></div>
+                  <div class="mini-kpi"><div class="mini-kpi__label">中断数</div><div class="mini-kpi__value" id="kpi-abort">—</div><div class="mini-kpi__sub">客户端主动中断</div></div>
+                </div>
+                <div class="page-toolbar" style="margin-bottom:10px">
+                  <div class="chart-legend">
+                    <span class="key"><span class="swatch" style="background:var(--el-color-primary)"></span>请求量（左轴）</span>
+                    <span class="key"><span class="line-key"></span>错误率 %（右轴）</span>
+                  </div>
+                  <span class="t-muted" style="font-size:11px">口径：status≥5xx 或 aborted 计入错误 · 慢阈值 <span class="mono-text">REQUEST_TRACE_SLOW_MS=30000</span></span>
+                </div>
+                <div class="chart-box real-block" id="trendChart" role="img" aria-label="请求量与错误率趋势图"></div>
+                <div class="skel-block">
+                  <div class="skel skel-line w40"></div>
+                  <div class="skel" style="height:180px"></div>
+                </div>
+                <div class="chart-foot" style="margin-top:10px">
+                  <span>数据源：Redis 分钟桶 <span class="mono-text">metrics:req:{yyyyMMddHHmm}</span>（field: total/error/abort/slow，TTL 7 天）</span>
+                </div>
+              </div>
+              <!-- M1：数据源未配置空态（非错误态）：REDIS_URL 未设时趋势区块按空态展示 -->
+              <div class="trend-unconfig state-block" style="padding:30px 24px 22px">
+                <div class="state-icon state-icon--empty">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 17l5-5 4 4 8-8"/><path d="M15 8h5v5"/></svg>
+                </div>
+                <div class="state-title">聚合数据源未配置</div>
+                <div class="state-desc">REDIS_URL 未设置，请求指标暂不可用；服务状态与厂商健康不受影响。<br>配置后自动开始分钟桶聚合，趋势区块随即恢复。</div>
+              </div>
+            </div>
+
+            <!-- FR-M3 厂商健康 + FR-M4 号池摘要 -->
+            <div class="two-col">
+              <div class="surface-card">
+                <div class="section-header">
+                  <div class="section-title">上游厂商健康摘要 <span class="en">FR-M3 · 复用 GET /stats/vendors</span></div>
+                  <span class="t-muted" style="font-size:11px">近 7 天</span>
+                </div>
+                <div class="table-wrap">
+                  <table class="data">
+                    <thead><tr><th>厂商</th><th>成功率</th><th>平均耗时</th><th>最近状态</th><th>最近时间</th></tr></thead>
+                    <tbody>
+                      <tr class="is-static"><td><strong>muse</strong></td><td class="t-num">98.2%</td><td class="t-num">4.2s</td><td><span class="chip chip--ok">成功</span></td><td class="t-num t-muted">09:18:40</td></tr>
+                      <tr class="is-static"><td><strong>deepseek-bridge</strong></td><td class="t-num">96.1%</td><td class="t-num">1.8s</td><td><span class="chip chip--err">失败</span></td><td class="t-num t-muted">09:15:05</td></tr>
+                      <tr class="is-static"><td><strong>image-fallback</strong></td><td class="t-num">99.6%</td><td class="t-num">3.9s</td><td><span class="chip chip--ok">成功</span></td><td class="t-num t-muted">08:47:12</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div class="pager"><span class="pager__info">口径沿用现有 /stats/vendors（成功率 = success / total · 平均耗时 = avgDurationMs）</span></div>
+              </div>
+              <div class="surface-card degradable" id="mf-pool-card">
+                <div class="section-header">
+                  <div class="section-title">号池与队列摘要 <span class="en">FR-M4</span></div>
+                  <span class="mono-text t-muted">/admin/muse-pool/status</span>
+                </div>
+                <div class="section-body degrade-target">
+                  <div class="mini-kpis" style="grid-template-columns:repeat(3,1fr)">
+                    <div class="mini-kpi"><div class="mini-kpi__label">可用账号</div><div class="mini-kpi__value" style="color:var(--el-color-success)">3</div><div class="mini-kpi__sub">enabled 且就绪</div></div>
+                    <div class="mini-kpi"><div class="mini-kpi__label">排队中任务</div><div class="mini-kpi__value">2</div><div class="mini-kpi__sub">queued + processing · 近 200 条任务内统计（Q-1）</div></div>
+                    <div class="mini-kpi"><div class="mini-kpi__label">浏览器进程</div><div class="mini-kpi__value" style="font-size:15px; padding-top:5px"><span class="chip chip--ok">运行中</span></div><div class="mini-kpi__sub">browser_running</div></div>
+                  </div>
+                  <div style="margin-top:14px; font-size:12px">
+                    <a href="#" onclick="switchView('tasks');return false" style="color:var(--el-color-primary); font-weight:600; text-decoration:none">前往任务跟踪 →</a>
+                  </div>
+                </div>
+                <div class="section-body degrade-panel">
+                  <div class="alert-warn" style="flex-direction:column; align-items:stretch">
+                    <span>⚠ muse2api 不可达，号池摘要暂不可用（其余区块正常展示）。<br>连续失败请检查 muse2api 服务状态。</span>
+                    <div style="margin-top:10px"><button class="btn btn--sm" onclick="blockRetry(this)">重试</button></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 加载骨架（整页） -->
+            <div class="skel-block surface-card" style="padding:18px">
+              <div class="skel skel-line w40"></div>
+              <div class="skel skel-card"></div><div class="skel skel-card"></div><div class="skel skel-card"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ V2 请求日志 /monitoring/requests ============ -->
+        <section class="view" id="view-requests" data-state="normal" aria-label="请求日志">
+          <div class="page-stack">
+            <div class="page-toolbar">
+              <div>
+                <div class="page-title">请求日志</div>
+                <div class="page-subtitle">慢请求与中断请求检索 · trace 时间线下钻</div>
+              </div>
+              <span class="autofresh"><span class="ring"></span>查询实时（无自动刷新）</span>
+            </div>
+
+            <!-- FR-R4 数据边界提示（固定位置） -->
+            <div class="alert-note">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/></svg>
+              <span><strong>本页仅记录慢请求与中断请求</strong>（落库边界 BR-2）：时长 ≥ 慢阈值 <strong class="mono-text">30,000 ms</strong>（env <span class="mono-text">REQUEST_TRACE_SLOW_MS</span>）或客户端中断的请求写入 <span class="mono-text">api_request_logs</span>；正常速度请求仅输出 stdout trace，不出现在本列表。</span>
+            </div>
+
+            <!-- FR-R2 筛选 -->
+            <div class="surface-card">
+              <div class="section-body">
+                <div class="filter-bar">
+                  <div class="filter-field">
+                    <span class="filter-label">时间范围</span>
+                    <div class="seg" id="reqRange" role="group" aria-label="时间范围">
+                      <button class="seg__item" data-r="1h" aria-pressed="false">近 1h</button>
+                      <button class="seg__item is-on" data-r="24h" aria-pressed="true">近 24h</button>
+                      <button class="seg__item" data-r="7d" aria-pressed="false">近 7d</button>
+                      <button class="seg__item" data-r="custom" aria-pressed="false">自定义</button>
+                    </div>
+                  </div>
+                  <div class="filter-field" id="customRange" style="display:none">
+                    <input class="f-input" style="width:165px" value="2026-12-29 00:00" id="flt-req-from" aria-label="开始时间">
+                    <span class="t-muted">→</span>
+                    <input class="f-input" style="width:165px" value="2026-12-29 09:30" id="flt-req-to" aria-label="结束时间">
+                  </div>
+                  <div class="filter-field"><label for="flt-req-method">方法</label>
+                    <select class="f-select" id="flt-req-method" aria-label="请求方法"><option>全部</option><option>GET</option><option>POST</option><option>PUT</option><option>DELETE</option></select>
+                  </div>
+                  <div class="filter-field"><label for="flt-req-status">状态码</label>
+                    <select class="f-select" id="flt-req-status" aria-label="响应状态"><option>全部</option><option>2xx</option><option>4xx</option><option>5xx</option><option>中断（无响应）</option></select>
+                  </div>
+                  <div class="filter-field"><label for="flt-req-path">路径前缀</label><input class="f-input" id="flt-req-path" aria-label="路径前缀" placeholder="/api/generate"></div>
+                  <div class="filter-field"><label for="flt-req-user">用户</label><input class="f-input" id="flt-req-user" aria-label="用户（按 user_id 精确匹配）" placeholder="user_id" title="按 user_id 精确匹配，输展示名查不到" style="width:110px"></div>
+                  <!-- ★v6 按请求 ID 精确查询入口（design §6.5 / FR-R6）：复用 detail 端点，404 → 空态引导卡片 -->
+                  <div class="filter-field"><label for="flt-req-id">请求 ID</label><input class="f-input" id="flt-req-id" aria-label="按请求 ID 精确查询" placeholder="req_… / UUID" title="精确查询：trim 后 ≤128 字符，仅限字母、数字及 . _ : @ -；含其他字符不发起查询" style="width:150px; font-family:var(--font-mono); font-size:11.5px"></div>
+                  <label class="f-check"><input type="checkbox" id="flt-req-abort"> 仅看中断</label>
+                  <label class="f-check"><input type="checkbox" id="flt-req-slow"> 仅看慢</label>
+                  <button class="btn btn--primary btn--sm">查询</button>
+                  <button class="btn btn--sm">重置</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- FR-R1 列表 -->
+            <div class="surface-card" id="reqTableCard" data-state="normal">
+              <div class="section-header">
+                <div class="section-title">日志列表 <span class="en">FR-R1 · 按开始时间倒序 · 单次 ≤500 条</span></div>
+                <span class="t-num t-muted" style="font-size:12px" id="reqPageInfo">共 128 条 · 第 1 / 3 页 · 每页 50 条</span>
+              </div>
+
+              <div class="table-wrap real-block">
+                <table class="data" id="reqTable">
+                  <thead><tr>
+                    <th>开始时间</th><th>方法</th><th>路径</th><th>状态码</th><th>耗时 (ms)</th><th>中断</th><th>stage</th><th>用户</th><th>API Key</th><th>操作</th>
+                  </tr></thead>
+                  <tbody>
+                    <tr data-detail="t1"><td class="t-num">12-29 09:21:02</td><td><span class="method-tag method-post">POST</span></td><td class="t-mono">/api/generate</td><td><span class="chip chip--ok">200</span></td><td class="t-num t-slow">32,480</td><td>—</td><td class="t-mono">vendor-call</td><td>u1024</td><td class="t-mono t-muted">ak_9f2e…</td><td><button class="btn btn--sm" onclick="event.stopPropagation();openDrawer('trace','t1')">详情</button></td></tr>
+                    <tr data-detail="t2"><td class="t-num">12-29 09:19:47</td><td><span class="method-tag method-get">GET</span></td><td class="t-mono">/api/tasks/tk_7f3a/stream</td><td><span class="chip chip--abort">无响应</span></td><td class="t-num">12,032</td><td><span class="chip chip--abort">中断</span></td><td class="t-mono">sse-stream</td><td>u1024</td><td class="t-mono t-muted">ak_9f2e…</td><td><button class="btn btn--sm" onclick="event.stopPropagation();openDrawer('trace','t2')">详情</button></td></tr>
+                    <tr data-detail="t3"><td class="t-num">12-29 09:18:15</td><td><span class="method-tag method-post">POST</span></td><td class="t-mono">/api/generate</td><td><span class="chip chip--err">502</span></td><td class="t-num t-slow">30,911</td><td>—</td><td class="t-mono">vendor-call</td><td>u2077</td><td class="t-mono t-muted">ak_3b81…</td><td><button class="btn btn--sm" onclick="event.stopPropagation();openDrawer('trace','t3')">详情</button></td></tr>
+                    <tr data-detail="t1"><td class="t-num">12-29 09:15:40</td><td><span class="method-tag method-post">POST</span></td><td class="t-mono">/api/auth/login</td><td><span class="chip chip--warn">401</span></td><td class="t-num">2,140</td><td>—</td><td class="t-mono">auth</td><td class="t-muted">—（匿名）</td><td class="t-muted">—</td><td><button class="btn btn--sm" onclick="event.stopPropagation();openDrawer('trace','t1')">详情</button></td></tr>
+                    <tr data-detail="t1"><td class="t-num">12-29 09:12:33</td><td><span class="method-tag method-get">GET</span></td><td class="t-mono">/api/projects/p_88/list</td><td><span class="chip chip--ok">200</span></td><td class="t-num t-slow">30,415</td><td>—</td><td class="t-mono">db-query</td><td>u1180</td><td class="t-mono t-muted">ak_77c0…</td><td><button class="btn btn--sm" onclick="event.stopPropagation();openDrawer('trace','t1')">详情</button></td></tr>
+                    <tr data-detail="t1"><td class="t-num">12-29 09:08:21</td><td><span class="method-tag method-put">PUT</span></td><td class="t-mono">/api/teams/t_42/members</td><td><span class="chip chip--ok">200</span></td><td class="t-num t-slow">31,206</td><td>—</td><td class="t-mono">db-write</td><td>u0903</td><td class="t-mono t-muted">ak_5d12…</td><td><button class="btn btn--sm" onclick="event.stopPropagation();openDrawer('trace','t1')">详情</button></td></tr>
+                    <tr data-detail="t4"><td class="t-num">12-29 09:03:58</td><td><span class="method-tag method-post">POST</span></td><td class="t-mono">/api/generate</td><td><span class="chip chip--ok">200</span></td><td class="t-num t-slow">45,780</td><td><span class="chip chip--abort">中断</span></td><td class="t-mono">vendor-call</td><td>u1024</td><td class="t-mono t-muted">ak_9f2e…</td><td><button class="btn btn--sm" onclick="event.stopPropagation();openDrawer('trace','t4')">详情</button></td></tr>
+                    <tr data-detail="t1"><td class="t-num">12-29 08:57:12</td><td><span class="method-tag method-get">GET</span></td><td class="t-mono">/api/health</td><td><span class="chip chip--ok">200</span></td><td class="t-num t-slow">30,002</td><td>—</td><td class="t-mono">healthz</td><td class="t-muted">—</td><td class="t-muted">—</td><td><button class="btn btn--sm" onclick="event.stopPropagation();openDrawer('trace','t1')">详情</button></td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <!-- 加载态 -->
+              <div class="skel-block" style="padding:6px 18px 18px">
+                <div class="skel skel-row"></div><div class="skel skel-row"></div><div class="skel skel-row"></div><div class="skel skel-row"></div><div class="skel skel-row"></div>
+              </div>
+              <!-- 空态 A · 列表筛选空（AC-9；★v6 恢复 v4 文案：与「按 ID 无命中」两场景不得混用，design §6.5） -->
+              <div class="state-block state-empty">
+                <div class="state-icon state-icon--empty">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4"/><path d="M10 13h5M10 17h5"/></svg>
+                </div>
+                <div class="state-title">当前筛选范围内无慢请求或中断请求记录</div>
+                <div class="state-desc">本页仅记录时长 ≥ 慢阈值（30,000 ms）或客户端中断的请求；正常速度请求不落库。若刚构造了慢请求，请放宽时间范围后重试。</div>
+                <button class="btn btn--sm" onclick="setState('view-requests','normal')">清空筛选并刷新</button>
+              </div>
+              <!-- 空态 B · 按请求 ID 精确查询 404（★v6 引导卡片，FR-R6 / design §6.5：未命中原因 4 条 + 排查命令模板） -->
+              <div class="state-block state-empty-byid">
+                <div class="state-icon state-icon--empty">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5M8 11h6"/></svg>
+                </div>
+                <div class="state-title">未找到该请求 ID 的记录</div>
+                <div class="state-desc">按请求 ID 精确查询 <span class="mono-text">api_request_logs</span> 未命中（<span class="mono-text">req_9c21d4</span>），可能原因：</div>
+                <ul class="miss-reasons">
+                  <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/></svg><span><strong>该请求未达落库条件（最常见）</strong>：仅慢请求（时长 ≥ 慢阈值 <span class="mono-text">meta.slowThresholdMs</span>）或客户端中断请求写入 <span class="mono-text">api_request_logs</span>（BR-2）；瞬时 4xx / 5xx 请求不落库（扩展落库策略由 EXP-94 评估）。</span></li>
+                  <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/></svg><span><strong>已超出保留期</strong>：记录保留 30 天（env 可覆盖），超期记录已由保留任务删除。</span></li>
+                  <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/></svg><span><strong>输入的不是请求 ID</strong>：请求 ID 形如 UUID 或 <span class="mono-text">req_</span> 前缀串；任务 ID（taskId）属任务跟踪域，请到「任务跟踪」页按关键字检索。</span></li>
+                  <li><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5M12 16h.01"/></svg><span><strong>罕见：落库失败</strong>：hono-api stdout trace 行含 <span class="mono-text">persist_failed</span> 事件可证实（写库失败时中间件仅记 stdout）。</span></li>
+                </ul>
+                <div class="cmd-card">
+                  <div class="cmd-card__head">
+                    <div class="cmd-card__title">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 17l6-6-6-6M12 19h8"/></svg>
+                      服务器侧排查命令模板
+                    </div>
+                    <span class="cmd-card__hint">在服务所在主机执行 · 需自行登录目标机</span>
+                  </div>
+                  <div class="cmd-row">
+                    <pre class="cmd-card__code" style="flex:1"><span class="cmt"># ① 主排查点：tapcanvas-api（hono-api）——全量事实源，即使未落库也存在</span>
+grep '<i class="cmd-ph">req_9c21d4</i>' <i class="cmd-ph">&lt;PROJECT_ROOT&gt;</i>/logs/tapcanvas-api.log</pre>
+                    <button class="copy-btn" onclick="copyProbeCmd(this)" aria-label="复制主排查点命令"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>复制</button>
+                  </div>
+                  <div class="cmd-row">
+                    <pre class="cmd-card__code" style="flex:1"><span class="cmt"># ② 全服务兜底：遍历日志目录（覆盖未来传播开通后与自定义文件名部署）</span>
+grep -r '<i class="cmd-ph">req_9c21d4</i>' <i class="cmd-ph">&lt;PROJECT_ROOT&gt;</i>/logs/</pre>
+                    <button class="copy-btn" onclick="copyProbeCmd(this)" aria-label="复制全服务兜底命令"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>复制</button>
+                  </div>
+                  <div class="cmd-card__legend">
+                    <span><i class="cmd-ph">req_9c21d4</i> = 演示带入的查询 ID；实现时自动填充用户输入的 requestId</span>
+                    <span><i class="cmd-ph">&lt;PROJECT_ROOT&gt;</i> = 保留占位符；本地部署默认值 = start.sh 所在的仓库根目录</span>
+                    <span>下游 stdout 不含请求 ID（发送端断链，EXP-95 改造）——预期仅 tapcanvas-api.log 命中</span>
+                  </div>
+                </div>
+                <div style="font-size:11px; color:var(--text-muted); margin-top:10px">命令模板与占位符取值为前端常量（design §6.5：service / logPath / command / note 集中于 <span class="mono-text">src/constants/observability.ts</span>）；每条命令附一键复制，复制内容为填充后的命令文本。</div>
+              </div>
+              <!-- 错误态（AC-9：接口失败） -->
+              <div class="state-block state-error">
+                <div class="state-icon state-icon--error">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5M12 16h.01"/></svg>
+                </div>
+                <div class="state-title">请求日志加载失败</div>
+                <div class="state-desc">查询接口连续失败，已保留当前筛选条件。请重试；若持续失败，请检查 tapcanvas-api 服务状态。</div>
+                <button class="btn btn--primary btn--sm" onclick="setState('view-requests','normal')">重试</button>
+              </div>
+
+              <div class="pager real-block">
+                <span class="pager__info">脱敏说明：列表不展示 cookie / API Key 明文 / 账号凭据（BR-3）</span>
+                <div class="pager__btns">
+                  <span class="filter-label" style="margin-right:2px">每页</span>
+                  <select class="f-select" id="reqPageSize" aria-label="每页条数" style="width:72px; margin-right:10px"><option>50</option><option>100</option><option>200</option></select>
+                  <button class="pg-btn" disabled>‹</button>
+                  <button class="pg-btn is-on">1</button>
+                  <button class="pg-btn">2</button>
+                  <button class="pg-btn">3</button>
+                  <button class="pg-btn">›</button>
+                </div>
+              </div>
+            </div>
+            <div style="font-size:11px; color:var(--text-muted)">点击任意行或行内「详情」按钮展开 trace 详情抽屉（FR-R3）；行内按钮保证键盘可达</div>
+          </div>
+        </section>
+
+        <!-- ============ V3 任务跟踪 /monitoring/tasks ============ -->
+        <section class="view" id="view-tasks" data-state="normal" aria-label="任务跟踪">
+          <div class="page-stack">
+            <div class="page-toolbar">
+              <div>
+                <div class="page-title">任务跟踪</div>
+                <div class="page-subtitle">Muse 号池任务 + 供应商调用日志，统一状态口径（进行中 / 成功 / 失败）</div>
+              </div>
+            </div>
+
+            <div class="surface-card" id="tasksCard">
+              <div class="tabs" role="tablist">
+                <button class="tab is-on" data-tab="muse" role="tab" aria-selected="true">Muse 号池任务 <span class="cnt">20</span></button>
+                <button class="tab" data-tab="vendor" role="tab" aria-selected="false">供应商调用日志 <span class="cnt">342</span></button>
+              </div>
+
+              <!-- Tab1 Muse -->
+              <div class="tab-pane is-on" id="pane-muse">
+                <div class="degradable" id="musePane">
+                  <div class="section-body" style="padding-bottom:10px; border-bottom:1px solid var(--border-subtle)">
+                    <div class="page-toolbar">
+                      <div class="filter-bar">
+                        <div class="filter-field"><label for="flt-t1-type">类型</label>
+                          <select class="f-select" id="flt-t1-type" aria-label="任务类型" style="width:100px"><option>全部</option><option>image</option><option>video</option><option>chat</option><option>audio</option></select>
+                        </div>
+                        <div class="filter-field"><label for="flt-t1-status">状态</label>
+                          <select class="f-select" id="flt-t1-status" aria-label="任务状态" style="width:110px"><option>全部</option><option>进行中</option><option>成功</option><option>失败</option></select>
+                        </div>
+                        <div class="filter-field"><label for="flt-t1-kw">关键字</label><input class="f-input" id="flt-t1-kw" aria-label="关键字（任务 ID / 账号 / prompt）" placeholder="任务 ID / 账号 / prompt" style="width:190px"></div>
+                        <span class="t-muted" style="font-size:11px">数据源最近 20 条（本地过滤）</span>
+                      </div>
+                      <div class="page-toolbar-group">
+                        <span class="autofresh"><span class="ring"></span>自动刷新 · 30s</span>
+                        <button class="btn btn--sm" id="muse-refresh">
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg>刷新
+                        </button>
+                        <button class="btn btn--danger-plain btn--sm" onclick="openConfirm('clear')">清空任务</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="table-wrap real-block">
+                    <table class="data">
+                      <thead><tr>
+                        <th>任务 ID</th><th>类型</th><th>状态</th><th>账号</th><th>Prompt</th><th>排队耗时</th><th>生成耗时</th><th>总耗时</th><th>attempt</th><th>创建时间</th><th>操作</th>
+                      </tr></thead>
+                      <tbody>
+                        <tr data-task="m1"><td class="t-mono">tk_7f3a</td><td>image</td><td><span class="chip chip--info">进行中</span> <span class="t-muted" style="font-size:10.5px">processing</span></td><td class="t-mono">muse_03</td><td style="max-width:200px" class="t-trunc">赛博朋克城市夜景，霓虹雨…</td><td class="t-num">1.2s</td><td class="t-num">8.4s…</td><td class="t-num t-muted">—</td><td class="t-num">1</td><td class="t-num t-muted">09:20:58</td><td><button class="btn btn--sm" onclick="event.stopPropagation();openTaskDrawer('m1')">详情</button> <button class="btn btn--sm btn--danger-plain" onclick="event.stopPropagation();openConfirm('one')">删除</button></td></tr>
+                        <tr data-task="m2"><td class="t-mono">tk_9e21</td><td>video</td><td><span class="chip chip--info">进行中</span> <span class="t-muted" style="font-size:10.5px">queued</span></td><td class="t-muted">—（排队）</td><td style="max-width:200px">产品宣传 15s</td><td class="t-num">0m12s…</td><td class="t-num t-muted">—</td><td class="t-num t-muted">—</td><td class="t-num">0</td><td class="t-num t-muted">09:21:10</td><td><button class="btn btn--sm" onclick="event.stopPropagation();openTaskDrawer('m2')">详情</button> <button class="btn btn--sm btn--danger-plain" onclick="event.stopPropagation();openConfirm('one')">删除</button></td></tr>
+                        <tr data-task="m3"><td class="t-mono">tk_88c0</td><td>image</td><td><span class="chip chip--ok">成功</span> <span class="t-muted" style="font-size:10.5px">succeeded</span></td><td class="t-mono">muse_01</td><td style="max-width:200px">水彩风格的猫</td><td class="t-num">0.8s</td><td class="t-num">6.2s</td><td class="t-num">7.0s</td><td class="t-num">1</td><td class="t-num t-muted">09:18:33</td><td><button class="btn btn--sm" onclick="event.stopPropagation();openTaskDrawer('m3')">详情</button> <button class="btn btn--sm btn--danger-plain" onclick="event.stopPropagation();openConfirm('one')">删除</button></td></tr>
+                        <tr data-task="m4"><td class="t-mono">tk_7b55</td><td>chat</td><td><span class="chip chip--err">失败</span> <span class="t-muted" style="font-size:10.5px">failed</span></td><td class="t-mono">muse_02</td><td style="max-width:200px">总结本周报告</td><td class="t-num">0.5s</td><td class="t-num">3.1s</td><td class="t-num">3.6s</td><td class="t-num">3</td><td class="t-num t-muted">09:15:02</td><td><button class="btn btn--sm" onclick="event.stopPropagation();openTaskDrawer('m4')">详情</button> <button class="btn btn--sm btn--danger-plain" onclick="event.stopPropagation();openConfirm('one')">删除</button></td></tr>
+                        <tr data-task="m5"><td class="t-mono">tk_6a19</td><td>audio</td><td><span class="chip chip--ok">成功</span> <span class="t-muted" style="font-size:10.5px">succeeded</span></td><td class="t-mono">muse_01</td><td style="max-width:200px">TTS 导出·第一章</td><td class="t-num">0.4s</td><td class="t-num">4.8s</td><td class="t-num">5.2s</td><td class="t-num">1</td><td class="t-num t-muted">09:12:47</td><td><button class="btn btn--sm" onclick="event.stopPropagation();openTaskDrawer('m5')">详情</button> <button class="btn btn--sm btn--danger-plain" onclick="event.stopPropagation();openConfirm('one')">删除</button></td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div class="skel-block" style="padding:6px 18px 18px">
+                    <div class="skel skel-row"></div><div class="skel skel-row"></div><div class="skel skel-row"></div>
+                  </div>
+                  <div class="state-block state-empty">
+                    <div class="state-icon state-icon--empty">
+                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>
+                    </div>
+                    <div class="state-title">暂无生成任务</div>
+                    <div class="state-desc">muse2api 当前没有任务记录。新任务提交后将出现在此处（列表保留最近 20 条）。</div>
+                    <button class="btn btn--sm" onclick="setState('view-tasks','normal')">刷新</button>
+                  </div>
+                  <div class="degrade-panel" style="padding:16px 18px">
+                    <div class="alert-warn">
+                      <span>⚠ muse2api 不可达（连接超时），Muse 任务列表暂无法加载。供应商调用日志 Tab 不受影响。<br>连续失败请检查 muse2api 服务状态。</span>
+                      <button class="btn btn--sm" onclick="museRetry()">重试</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Tab2 vendor -->
+              <div class="tab-pane" id="pane-vendor">
+                <div class="section-body" style="padding-bottom:10px; border-bottom:1px solid var(--border-subtle)">
+                  <div class="page-toolbar">
+                    <div class="filter-bar">
+                      <div class="filter-field"><label for="flt-t2-type">类型</label>
+                        <select class="f-select" id="flt-t2-type" aria-label="任务类型" style="width:100px"><option>全部</option><option>image</option><option>video</option><option>chat</option><option>audio</option></select>
+                      </div>
+                      <div class="filter-field"><label for="flt-t2-status">状态</label>
+                        <select class="f-select" id="flt-t2-status" aria-label="任务状态" style="width:110px"><option>全部</option><option>进行中</option><option>成功</option><option>失败</option></select>
+                      </div>
+                      <div class="filter-field"><label for="flt-t2-user">用户</label><input class="f-input" id="flt-t2-user" aria-label="用户（按 user_id 精确匹配）" placeholder="user_id" title="按 user_id 精确匹配，输展示名查不到" style="width:110px"></div>
+                      <div class="filter-field"><label for="flt-t2-range">时间范围</label>
+                        <select class="f-select" id="flt-t2-range" aria-label="时间范围" style="width:110px"><option>近 24h</option><option>近 7d</option><option>自定义</option></select>
+                      </div>
+                      <div class="filter-field" id="customRangeT2" style="display:none">
+                        <input class="f-input" style="width:150px" value="2026-12-28 00:00" id="flt-t2-from" aria-label="开始时间">
+                        <span class="t-muted">→</span>
+                        <input class="f-input" style="width:150px" value="2026-12-29 09:30" id="flt-t2-to" aria-label="结束时间">
+                      </div>
+                      <span class="t-muted" style="font-size:11px">后端分页 · 每页 ≤100 条</span>
+                    </div>
+                    <span class="chip chip--idle">只读 · vendor 日志不提供删除（FR-T5）</span>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table class="data" id="vendorTable">
+                    <thead><tr>
+                      <th>vendor</th><th>类型</th><th>状态</th><th>用户</th><th>任务 ID</th><th>耗时 (ms)</th><th>错误</th><th>时间</th><th></th>
+                    </tr></thead>
+                    <tbody>
+                      <tr data-vendor="v1"><td><strong>muse</strong></td><td>image</td><td><span class="chip chip--ok">成功</span></td><td>u1024</td><td class="t-mono">tk_88c0</td><td class="t-num">6,204</td><td class="t-muted">—</td><td class="t-num t-muted">09:18:40</td><td><button class="btn btn--sm" onclick="openTaskDrawer('v1')">详情</button></td></tr>
+                      <tr data-vendor="v2"><td><strong>muse</strong></td><td>video</td><td><span class="chip chip--info">进行中</span></td><td>u2077</td><td class="t-mono">tk_9d02</td><td class="t-num t-muted">—</td><td class="t-muted">—</td><td class="t-num t-muted">09:20:11</td><td><button class="btn btn--sm" onclick="openTaskDrawer('v2')">详情</button></td></tr>
+                      <tr data-vendor="v3"><td><strong>deepseek-bridge</strong></td><td>chat</td><td><span class="chip chip--err">失败</span></td><td>u0731</td><td class="t-mono">tk_7b55</td><td class="t-num">3,102</td><td class="t-muted">ECONNRESET</td><td class="t-num t-muted">09:15:05</td><td><button class="btn btn--sm" onclick="openTaskDrawer('v3')">详情</button></td></tr>
+                      <tr data-vendor="v4"><td><strong>muse</strong></td><td>image</td><td><span class="chip chip--ok">成功</span></td><td>u1180</td><td class="t-mono">tk_6c44</td><td class="t-num">5,890</td><td class="t-muted">—</td><td class="t-num t-muted">09:11:22</td><td><button class="btn btn--sm" onclick="openTaskDrawer('v4')">详情</button></td></tr>
+                      <tr data-vendor="v5"><td><strong>muse</strong></td><td>audio</td><td><span class="chip chip--ok">成功</span></td><td>u0903</td><td class="t-mono">tk_6a19</td><td class="t-num">4,802</td><td class="t-muted">—</td><td class="t-num t-muted">09:12:51</td><td><button class="btn btn--sm" onclick="openTaskDrawer('v5')">详情</button></td></tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div class="state-block state-empty">
+                  <div class="state-icon state-icon--empty">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4"/></svg>
+                  </div>
+                  <div class="state-title">暂无供应商调用记录</div>
+                  <div class="state-desc">当前筛选范围内没有 vendor 调用。供应商调用在任务实际触发后写入 vendor_call_logs（保留 90 天）。</div>
+                  <button class="btn btn--sm" onclick="vendorEmptyOff()">清空筛选</button>
+                </div>
+                <div class="pager">
+                  <span class="pager__info">共 342 条 · 第 1 / 4 页 · 每页 100 条</span>
+                  <div class="pager__btns">
+                    <button class="pg-btn" disabled>‹</button>
+                    <button class="pg-btn is-on">1</button><button class="pg-btn">2</button><button class="pg-btn">3</button><button class="pg-btn">4</button>
+                    <button class="pg-btn">›</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div style="font-size:11px; color:var(--text-muted)">状态口径（FR-T2）：queued / processing → <span class="chip chip--info" style="padding:1px 7px">进行中</span> · succeeded → <span class="chip chip--ok" style="padding:1px 7px">成功</span> · failed → <span class="chip chip--err" style="padding:1px 7px">失败</span>，原始状态值保留在详情中</div>
+          </div>
+        </section>
+
+        <!-- ============ V4 健康探针 /monitoring/health ============ -->
+        <section class="view" id="view-health" data-state="normal" aria-label="健康探针">
+          <div class="page-stack">
+            <div class="page-toolbar">
+              <div>
+                <div class="page-title">健康探针</div>
+                <div class="page-subtitle">多目标存活 / 就绪两级探测 · 会话内历史</div>
+              </div>
+              <div class="page-toolbar-group">
+                <span class="autofresh"><span class="ring"></span>自动探测 · 60s</span>
+                <span class="t-muted" style="font-size:11.5px">上轮 09:21:30 · 全轮 1.8s · 7 目标</span>
+                <button class="btn btn--primary" id="probeBtn">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l2.5-6 4 12 2.5-6h5"/></svg>
+                  立即探测
+                </button>
+              </div>
+            </div>
+
+            <div class="alert-readonly">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+              <span>探针链路<strong>严格只读</strong>（BR-5 / FR-H5）：本页仅发起健康检查查询，不提供重启 / 升级 / 清理入口。</span>
+            </div>
+
+            <!-- 403 提示（AC-9 演示位） -->
+            <div id="health403" style="display:none" class="alert-danger-note"><strong>无管理员权限</strong>：探针接口返回 403，请使用 admin 角色账号登录。</div>
+
+            <div class="surface-card" id="probeTargetsCard">
+              <div class="section-header">
+                <div class="section-title">探针目标 <span class="en">FR-H1/H2 · 存活与就绪分开展示（RISK-3）</span></div>
+                <span class="t-muted" style="font-size:11px">单目标超时 3,000 ms，超时不阻塞整轮（KPI-3 整轮 ≤5s）</span>
+              </div>
+
+              <div class="probe-group-label">Muse 上游服务</div>
+              <div class="probe-row" id="ph-muse-z">
+                <span class="dot dot--ok dot--pulse"></span>
+                <div class="probe-row__main">
+                  <div class="probe-row__name">muse2api · 存活 <span class="chip chip--ok" data-st="ok">正常</span></div>
+                  <div class="probe-row__ep t-mono">GET :18610/healthz</div>
+                </div>
+                <div class="probe-row__lat"><strong>12</strong> ms</div>
+                <div class="probe-row__info">time <span class="mono-text">2026-12-29T09:21:18Z</span></div>
+              </div>
+              <div class="probe-row" id="ph-muse-r">
+                <span class="dot dot--ok dot--pulse"></span>
+                <div class="probe-row__main">
+                  <div class="probe-row__name">muse2api · 就绪 <span class="chip chip--ok" data-st="ok">正常</span></div>
+                  <div class="probe-row__ep t-mono">GET :18610/readyz</div>
+                </div>
+                <div class="probe-row__lat"><strong>15</strong> ms</div>
+                <div class="probe-row__info">启用账号 <strong>3</strong> · browser_running <strong>true</strong><br><span class="t-muted">no_account 时判定「降级」（RISK-3）</span></div>
+              </div>
+
+              <div class="probe-group-label">业务主服务</div>
+              <div class="probe-row" id="ph-api-v">
+                <span class="dot dot--ok dot--pulse"></span>
+                <div class="probe-row__main">
+                  <div class="probe-row__name">tapcanvas-api · 存活 <span class="chip chip--ok" data-st="ok">正常</span></div>
+                  <div class="probe-row__ep t-mono">GET :8788/health/version</div>
+                </div>
+                <div class="probe-row__lat"><strong>8</strong> ms</div>
+                <div class="probe-row__info">v0.9.3 · git <span class="mono-text">a1b2c3d</span> · uptime <span class="mono-text">2d 13h</span> · pid 4821</div>
+              </div>
+              <div class="probe-row" id="ph-api-r">
+                <span class="dot dot--ok dot--pulse"></span>
+                <div class="probe-row__main">
+                  <div class="probe-row__name">tapcanvas-api · 就绪 <span class="chip chip--ok" data-st="ok">正常</span></div>
+                  <div class="probe-row__ep t-mono">GET :8788/health/ready</div>
+                </div>
+                <div class="probe-row__lat"><strong>9</strong> ms</div>
+                <div class="probe-row__info">lifecycle.ready = true（非就绪返回 503 判「异常」）</div>
+              </div>
+
+              <div class="probe-group-label">基础设施与桥接</div>
+              <div class="probe-row" id="ph-pg">
+                <span class="dot dot--ok"></span>
+                <div class="probe-row__main">
+                  <div class="probe-row__name">PostgreSQL <span class="chip chip--idle" style="font-weight:500">代判</span> <span class="chip chip--ok" data-st="ok">正常</span></div>
+                  <div class="probe-row__ep">hono-api 连接检查</div>
+                </div>
+                <div class="probe-row__lat"><strong>3</strong> ms</div>
+                <div class="probe-row__info">API 可响应即视为连接正常（FR-H1 口径）</div>
+              </div>
+              <div class="probe-row" id="ph-redis">
+                <span class="dot dot--ok"></span>
+                <div class="probe-row__main">
+                  <div class="probe-row__name">Redis <span class="chip chip--idle" style="font-weight:500">代判</span> <span class="chip chip--ok" data-st="ok">正常</span></div>
+                  <div class="probe-row__ep">hono-api 连接检查</div>
+                </div>
+                <div class="probe-row__lat"><strong>2</strong> ms</div>
+                <div class="probe-row__info">分钟桶聚合读写正常</div>
+              </div>
+              <div class="probe-row" id="ph-bridge">
+                <span class="dot dot--ok"></span>
+                <div class="probe-row__main">
+                  <div class="probe-row__name">agents-bridge <span class="chip chip--ok" data-st="ok">正常</span></div>
+                  <div class="probe-row__ep t-mono">GET 127.0.0.1:8799/health</div>
+                </div>
+                <div class="probe-row__lat"><strong>11</strong> ms</div>
+                <div class="probe-row__info">v0.4.1 · uptime <span class="mono-text">1d 8h</span></div>
+              </div>
+              <div class="probe-row is-disabled" id="ph-workers">
+                <span class="dot dot--muted"></span>
+                <div class="probe-row__main">
+                  <div class="probe-row__name">workers ×3（workflow-runtime / async-image / inprocess） <span class="chip chip--idle">本期不纳入</span></div>
+                  <div class="probe-row__ep">无 HTTP 健康端点（OP-7 非目标）</div>
+                </div>
+                <div class="probe-row__lat">—</div>
+                <div class="probe-row__info t-muted">纳入探针需新增心跳上报机制，另行立项</div>
+              </div>
+            </div>
+
+            <!-- FR-H4 探测历史 -->
+            <div class="surface-card" id="probeHistCard" data-state="normal">
+              <div class="section-header">
+                <div class="section-title">探测历史 <span class="en">FR-H4 · 本会话内 · 最近 50 条</span></div>
+                <span class="t-muted" style="font-size:11px">跨会话持久化与可用率统计不在本期（OP-5）</span>
+              </div>
+              <div class="real-block" id="histList">
+                <div class="hist-item"><span class="hist-item__time">12-29 09:21:30</span><span class="hist-item__dur t-num">1.8s</span><span class="chip chip--ok">7 目标正常</span></div>
+                <div class="hist-item"><span class="hist-item__time">12-29 09:20:30</span><span class="hist-item__dur t-num">1.6s</span><span class="chip chip--degraded">6 正常 · 1 降级</span><span class="t-muted">muse2api readyz：no_account</span></div>
+                <div class="hist-item"><span class="hist-item__time">12-29 09:19:30</span><span class="hist-item__dur t-num">2.4s</span><span class="chip chip--timeout">6 正常 · 1 超时</span><span class="t-muted">agents-bridge：超时上限 3,000ms</span></div>
+                <div class="hist-item"><span class="hist-item__time">12-29 09:18:30</span><span class="hist-item__dur t-num">1.7s</span><span class="chip chip--ok">7 目标正常</span></div>
+              </div>
+              <div class="state-block state-empty">
+                <div class="state-icon state-icon--empty">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h4l2.5-6 4 12 2.5-6h5"/></svg>
+                </div>
+                <div class="state-title">尚未探测，点击立即探测获取各服务状态</div>
+                <div class="state-desc">探测历史仅保留在当前浏览器会话（最近 50 条），刷新页面后清空。</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ V5 运营总览增强 /dashboard ============ -->
+        <section class="view" id="view-dashboard" data-state="normal" aria-label="运营总览增强">
+          <div class="page-stack">
+            <div class="page-toolbar">
+              <div>
+                <div class="page-title">运营总览 <span class="new-flag">增强区块 FR-O1</span></div>
+                <div class="page-subtitle">现有页保持不动（FR-O2），仅在「平台核心指标」下方插入「平台运行摘要」</div>
+              </div>
+            </div>
+
+            <!-- 现有区块（淡化示意） -->
+            <div class="dim-existing">
+              <div class="dim-existing-note" style="margin-bottom:8px">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.5"/></svg>
+                以下为现有区块示意（淡化）：口径沿用 GET /stats · GET /stats/dau · GET /stats/vendors，本 PRD 不改动
+              </div>
+              <div class="surface-card">
+                <div class="section-header"><div class="section-title">平台核心指标</div></div>
+                <div class="section-body">
+                  <div class="kpi-grid">
+                    <div class="kpi-card"><div class="kpi-card__label">当前在线</div><div class="kpi-card__value">86</div></div>
+                    <div class="kpi-card"><div class="kpi-card__label">今日新增用户</div><div class="kpi-card__value">12</div></div>
+                    <div class="kpi-card"><div class="kpi-card__label">总计用户</div><div class="kpi-card__value">2,304</div></div>
+                    <div class="kpi-card"><div class="kpi-card__label">流通积分</div><div class="kpi-card__value">184,220</div></div>
+                    <div class="kpi-card"><div class="kpi-card__label">累计消耗积分</div><div class="kpi-card__value">96,410</div></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- NEW：平台运行摘要（FR-O1，AC-8） -->
+            <div class="enhance-outline">
+              <div class="surface-card">
+                <div class="section-header">
+                  <div class="section-title">平台运行摘要 <span class="new-flag">NEW · FR-O1</span></div>
+                  <div class="page-toolbar-group">
+                    <span class="t-muted" style="font-size:11px">数据端点与监控看板共用 · 刷新 30s</span>
+                    <a href="#" onclick="switchView('monitoring');return false" style="font-size:12px; color:var(--el-color-primary); font-weight:600; text-decoration:none">监控看板 →</a>
+                    <a href="#" onclick="switchView('health');return false" style="font-size:12px; color:var(--el-color-primary); font-weight:600; text-decoration:none">健康探针 →</a>
+                  </div>
+                </div>
+                <div class="section-body">
+                  <div class="mini-kpis">
+                    <div class="mini-kpi">
+                      <div class="mini-kpi__label">今日请求量</div>
+                      <div class="mini-kpi__value">2,423</div>
+                      <div class="mini-kpi__sub">口径同 FR-M2 · 分钟桶聚合 · 与看板近 24h 一致</div>
+                    </div>
+                    <div class="mini-kpi">
+                      <div class="mini-kpi__label">今日错误率</div>
+                      <div class="mini-kpi__value">0.8%</div>
+                      <div class="mini-kpi__sub">5xx + 中断 / 总数 · 同 FR-M2（&lt; 1% 默认色）</div>
+                    </div>
+                    <div class="mini-kpi">
+                      <div class="mini-kpi__label">当前排队任务</div>
+                      <div class="mini-kpi__value">2</div>
+                      <div class="mini-kpi__sub">queued + processing · 近 200 条任务内统计（FR-M4/Q-1）</div>
+                    </div>
+                    <div class="mini-kpi">
+                      <div class="mini-kpi__label">服务健康摘要</div>
+                      <div class="mini-kpi__value" style="font-size:16px; padding-top:4px"><span class="chip chip--ok">6 正常</span> <span class="chip chip--degraded">1 降级</span></div>
+                      <div class="mini-kpi__sub">与探针页状态一致（AC-8）</div>
+                    </div>
+                  </div>
+                  <div class="chart-foot" style="margin-top:12px">
+                    <span>降级示例：muse2api readyz no_account（启用账号为 0 但进程存活）——既不计入正常也不计入异常</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 现有区块（淡化示意） -->
+            <div class="dim-existing" style="display:grid; grid-template-columns:1fr 1fr; gap:16px">
+              <div class="surface-card">
+                <div class="section-header"><div class="section-title">日活跃用户 (DAU)</div></div>
+                <div class="section-body" style="height:120px; display:flex; align-items:center; justify-content:center"><span class="t-muted" style="font-size:12px">现有 DAU 区块示意 · 保持不动</span></div>
+              </div>
+              <div class="surface-card">
+                <div class="section-header"><div class="section-title">上游厂商健康度</div></div>
+                <div class="section-body" style="height:120px; display:flex; align-items:center; justify-content:center"><span class="t-muted" style="font-size:12px">现有厂商健康区块示意 · 保持不动</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ V6 无权限态 ============ -->
+        <section class="view" id="view-forbidden" aria-label="无权限态">
+          <div class="forbidden-wrap">
+            <div class="forbidden-icon">
+              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+            </div>
+            <div class="state-title" style="font-size:16px">无管理员权限</div>
+            <div class="state-desc" style="margin-bottom:20px">
+              日志与监控模块仅 <span class="mono-text">role='admin'</span> 账号可访问（BR-1）。<br><br>
+              <strong>场景 A · 未登录 / 非 admin 直接访问模块路由</strong>（BR-8 / AC-1）：<br>
+              前端路由守卫立即重定向，不留驻任何模块内容：<br>
+              <span class="mono-text" style="background:#f1f5f9; padding:3px 8px; border-radius:6px; margin-top:6px; display:inline-block">/monitoring/health → /login?redirect=/monitoring/health</span><br><br>
+              <strong>场景 B · 已登录但接口返回 403</strong>（BR-1 / AC-9）：<br>
+              统一规则：接口 403 toast「无管理员权限」并停留在当前页（监控看板 / 请求日志 / 任务跟踪适用）；页面顶部提示条仅健康探针页演示位使用。
+            </div>
+            <button class="btn btn--primary" onclick="switchView('health'); document.getElementById('health403').style.display='block'">演示 403 提示条</button>
+          </div>
+        </section>
+
+        <!-- ============ V7 设计说明 ============ -->
+        <section class="view" id="view-spec" aria-label="设计说明">
+          <div class="surface-card" style="padding:22px 26px 30px">
+            <div class="spec-h">设计 Token <span class="tag-v">与 theme.css 同源</span></div>
+            <table class="spec">
+              <thead><tr><th style="width:130px">类别</th><th>Token</th><th>值</th><th>用途</th></tr></thead>
+              <tbody>
+                <tr><td>主色</td><td><code class="inline">--el-color-primary</code></td><td><span class="swatch-cell"><i style="background:#2563eb"></i>#2563eb</span></td><td>主操作、选中态、趋势柱</td></tr>
+                <tr><td>成功</td><td><code class="inline">--el-color-success</code></td><td><span class="swatch-cell"><i style="background:#10b981"></i>#10b981</span></td><td>正常状态、成功率</td></tr>
+                <tr><td>警告 / 降级</td><td><code class="inline">--obs-degraded ★新增</code></td><td><span class="swatch-cell"><i style="background:#d97706"></i>#d97706 / bg #fef3c7</span></td><td>降级（readyz no_account）、4xx</td></tr>
+                <tr><td>危险</td><td><code class="inline">--el-color-danger</code></td><td><span class="swatch-cell"><i style="background:#ef4444"></i>#ef4444</span></td><td>异常、5xx、删除操作</td></tr>
+                <tr><td>超时</td><td><code class="inline">--obs-timeout ★新增</code></td><td><span class="swatch-cell"><i style="background:#ea580c"></i>#ea580c / bg #ffedd5</span></td><td>探针超时态</td></tr>
+                <tr><td>中断</td><td><code class="inline">--obs-abort ★新增</code></td><td><span class="swatch-cell"><i style="background:#7c3aed"></i>#7c3aed / bg #ede9fe</span></td><td>aborted 标记、无响应状态码</td></tr>
+                <tr><td>未知 / 断链 ★v5</td><td><code class="inline">--obs-unknown</code></td><td><span class="swatch-cell"><i style="background:#64748b"></i>#64748b / bg #f1f5f9</span></td><td>「未知 / 断链」标注（信息缺失，非错误；★v6 起用于时间线后断链说明区块条目，虚线边框 + chip）</td></tr>
+                <tr><td>表面</td><td><code class="inline">--surface-canvas / card / rail</code></td><td>#f4f6f9 / #ffffff / #0f172a</td><td>画布 / 卡片 / 侧边栏</td></tr>
+                <tr><td>文字</td><td><code class="inline">--text-primary / secondary / muted</code></td><td>#0f172a / #475569 / #94a3b8</td><td>三级文字层级</td></tr>
+                <tr><td>圆角</td><td><code class="inline">card 12px · base 8px · small 6px</code></td><td>—</td><td>卡片 / 按钮输入框 / chip</td></tr>
+                <tr><td>字体</td><td><code class="inline">Inter + PingFang SC · mono</code></td><td>13px 正文 · 26px KPI · 12px 辅助</td><td>数字一律 tabular-nums</td></tr>
+                <tr><td>方法色 ★</td><td><code class="inline">--method-get/post/put/del</code></td><td>#0ea5e9 / #2563eb / #d97706 / #ef4444</td><td>HTTP 方法标签</td></tr>
+                <tr><td>间距 ★</td><td><code class="inline">--sp-1..6</code></td><td>4/8/12/16/20/24px</td><td>区块与组件间距 scale</td></tr>
+              </tbody>
+            </table>
+
+            <div class="spec-h">DESIGN-ID ↔ FR- / AC- 映射</div>
+            <table class="spec">
+              <thead><tr><th style="width:96px">DESIGN-ID</th><th>设计内容</th><th>需求映射</th></tr></thead>
+              <tbody>
+                <tr><td><strong>D-IA-1</strong></td><td>侧边栏新分组「日志与监控」紧随「概览」，内排序：监控看板 → 请求日志 → 任务跟踪 → 健康探针（总览 → 明细下钻 → 运维动作）</td><td>IA / AC-1 / BR-8</td></tr>
+                <tr><td><strong>D-M-01</strong></td><td>服务实例状态卡 ×5（状态点 + 版本 / uptime / 关键信息）</td><td>FR-M1 / AC-2</td></tr>
+                <tr><td><strong>D-M-02</strong></td><td>请求趋势卡：1h / 24h / 7d 切换，柱=请求量（左轴）+ 线=错误率%（右轴），4 汇总 KPI；口径角标注明分钟桶来源</td><td>FR-M2 / AC-2（OP-3 已关闭：分钟级聚合）</td></tr>
+                <tr><td><strong>D-M-03</strong></td><td>上游厂商健康摘要表（成功率 / 平均耗时 / 最近状态 / 最近时间）</td><td>FR-M3</td></tr>
+                <tr><td><strong>D-M-04</strong></td><td>号池与队列摘要（可用账号 / 排队任务 / 浏览器进程）+ 跳转任务跟踪</td><td>FR-M4 / AC-2</td></tr>
+                <tr><td><strong>D-M-05</strong></td><td>手动刷新按钮 + 自动刷新 30s 环形倒计时指示</td><td>FR-M5（OP-6：固定间隔不开放配置）</td></tr>
+                <tr><td><strong>D-M-06</strong></td><td>区块独立降级：单区块 warning + 重试，其余区块正常（对齐 QueueMonitorView museError 模式）</td><td>FR-M6 / AC-2 / AC-9</td></tr>
+                <tr><td><strong>D-M-07</strong></td><td>趋势数据源未配置空态（REDIS_URL 未设，非错误态）：「聚合数据源未配置……服务状态与厂商健康不受影响」，其余区块照常</td><td>FR-M2 / AC-9</td></tr>
+                <tr><td><strong>D-R-01</strong></td><td>日志列表 9 列 + 倒序 + 分页 ≤500；耗时超阈值红色强调；中断紫色 chip</td><td>FR-R1 / AC-3 / BR-6</td></tr>
+                <tr><td><strong>D-R-02</strong></td><td>筛选栏：时间范围 segmented（含自定义起止展开）+ 方法 / 状态码分类 / 路径前缀 / 用户 / <strong>★v6 请求 ID 精确查询输入框（FR-R6，design §6.5：trim ≤128、白名单 [A-Za-z0-9._:@-]，违规不发起查询并提示「请求 ID 仅支持字母、数字及 . _ : @ -」）</strong> / 仅中断 / 仅慢</td><td>FR-R2 / FR-R6 / AC-4 / AC-11</td></tr>
+                <tr><td><strong>D-R-03</strong></td><td>详情抽屉：字段表 + trace 事件时间线（stage 步骤 + 耗时）+ 截断标记（18,000 / originalLength）</td><td>FR-R3 / AC-4 / BR-3</td></tr>
+                <tr><td><strong>D-R-04</strong></td><td>落库边界提示条固定于页首（慢阈值 30,000ms + 说明）</td><td>FR-R4 / AC-5</td></tr>
+                <tr><td><strong>D-R-05</strong></td><td>请求日志四态：正常 / 加载骨架 / 空态 / 错误态（保留筛选可重试）</td><td>FR-R5 / AC-9</td></tr>
+                <tr><td><strong>D-R-06 ★v6</strong></td><td>空态拆分两场景（design §6.5，不得混用文案）：① 列表筛选空 → 恢复 v4 文案「当前筛选范围内无慢请求或中断请求记录」+ 落库边界说明；② 按 ID 查询 404 → 引导卡片：未命中原因 4 条（未达落库条件 BR-2 / 已超保留期 30 天 / 输入非请求 ID → 引导任务跟踪页 / persist_failed 落库失败）+ 排查命令模板卡片（主排查点 <code class="inline">grep '&lt;REQUEST_ID&gt;' &lt;PROJECT_ROOT&gt;/logs/tapcanvas-api.log</code> + 兜底 <code class="inline">grep -r '&lt;REQUEST_ID&gt;' &lt;PROJECT_ROOT&gt;/logs/</code>，单引号；&lt;REQUEST_ID&gt; 动态填充、&lt;PROJECT_ROOT&gt; 注明本地默认值 = start.sh 所在仓库根目录；附「下游 stdout 不含请求 ID，预期仅 tapcanvas-api.log 命中」说明；每条命令独立一键复制）</td><td>FR-R6 / AC-11（编号以 prd v3 为准）· 本期增量（改进点 4）</td></tr>
+                <tr><td><strong>D-R-07 ★v6</strong></td><td>trace 详情「下游链路说明」区块（design §6.6）：时间线后<strong>恒渲染静态区块</strong>（非事件节点、不依赖事件判定），固定文案 + 断链下游清单常量（media-worker gRPC / agents-bridge /chat / 异步 worker ×3 BullMQ）+ EXP-95 尾注；「分发已确认」行仅当 events 存在 <code class="inline">task:vendor:dispatch</code> 时渲染（机器判定锚），文案禁用「已按请求 ID 关联 / 可在任务跟踪页检索」（B-1：映射落库属 EXP-94），改为「映射暂未落库，暂不可按请求 ID 检索（EXP-94 落地后开通）」；「无下游调用」空态（tl-none）与断链区块<strong>可并存且视觉可区分</strong>；事件节点不再承载断链标注（删除 v5 伪造 worker.dispatch / worker.enqueue 演示事件）</td><td>FR-R7 / AC-12（编号以 prd v3 为准）· 本期增量（改进点 3 兜底）</td></tr>
+                <tr><td><strong>D-T-01</strong></td><td>双 Tab：Muse 号池任务（≤20 条本地过滤 + 自动刷新 30s）/ 供应商调用日志（后端分页 ≤100，只读徽标）</td><td>FR-T1 / FR-T6 / AC-6 / BR-6</td></tr>
+                <tr><td><strong>D-T-02</strong></td><td>三色状态映射 + 原始状态值并置展示</td><td>FR-T2</td></tr>
+                <tr><td><strong>D-T-03</strong></td><td>Tab1 类型 / 状态 / 关键字筛选；Tab2 类型 / 状态 / 用户 / 时间范围筛选</td><td>FR-T3</td></tr>
+                <tr><td><strong>D-T-04</strong></td><td>任务详情抽屉：Muse 全字段（账号 / attempt / 三段耗时 / 原始错误）；vendor 请求 / 响应 payload 摘要</td><td>FR-T4</td></tr>
+                <tr><td><strong>D-T-05</strong></td><td>删除 / 清空二次确认弹窗，确认文案明示影响范围（单条 / 全部任务记录——含列表外历史记录，不可恢复）；vendor Tab 无删除入口</td><td>FR-T5 / BR-4 / AC-6</td></tr>
+                <tr><td><strong>D-O-01</strong></td><td>「平台运行摘要」区块插入平台核心指标下方：今日请求量 / 错误率 / 排队任务 / 健康计数 + 快捷入口</td><td>FR-O1 / AC-8</td></tr>
+                <tr><td><strong>D-O-02</strong></td><td>现有 KPI / DAU / 厂商健康区块保留不动（设计稿以淡化示意）</td><td>FR-O2 / OP-1</td></tr>
+                <tr><td><strong>D-H-01</strong></td><td>7 目标分组列表，存活 / 就绪两级分开展示；PG / Redis 标「代判」徽标；workers 行禁用并标注 OP-7 非目标</td><td>FR-H1 / AC-7 / RISK-3</td></tr>
+                <tr><td><strong>D-H-02</strong></td><td>每目标：状态 chip（正常 / 异常 / 超时 / 降级）+ 时延 ms + 关键信息（version / gitHash / uptime / 账号数 / browser）</td><td>FR-H2</td></tr>
+                <tr><td><strong>D-H-03</strong></td><td>「立即探测」主按钮 + 自动探测 60s；单目标超时不阻塞（超时 chip + 时延上限值）</td><td>FR-H3 / KPI-3 / AC-7</td></tr>
+                <tr><td><strong>D-H-04</strong></td><td>会话内探测历史列表（时间 / 总耗时 / 结果摘要 / 异常目标说明），50 条上限与空态</td><td>FR-H4 / AC-9（OP-5）</td></tr>
+                <tr><td><strong>D-H-05</strong></td><td>只读声明条（锁图标 + BR-5 文案），全页无任何变更入口</td><td>FR-H5 / BR-5</td></tr>
+                <tr><td><strong>D-S-01</strong></td><td>请求日志空态：「当前筛选范围内无慢请求或中断请求记录」+ 边界说明</td><td>AC-9</td></tr>
+                <tr><td><strong>D-S-02</strong></td><td>Muse 任务空态：「暂无生成任务」</td><td>AC-9</td></tr>
+                <tr><td><strong>D-S-03</strong></td><td>vendor 日志空态：「暂无供应商调用记录」</td><td>AC-9</td></tr>
+                <tr><td><strong>D-S-04</strong></td><td>探测历史空态：「尚未探测，点击立即探测获取各服务状态」</td><td>AC-9</td></tr>
+                <tr><td><strong>D-S-05</strong></td><td>muse2api 不可达：号池区块 / Tab1 / 探针目标错误 + 重试，其余区块正常</td><td>AC-9 / FR-M6</td></tr>
+                <tr><td><strong>D-S-06</strong></td><td>接口失败区块级错误态：保留已加载数据 + 重试 + 连续失败提示</td><td>AC-9</td></tr>
+                <tr><td><strong>D-S-07</strong></td><td>非 admin 重定向 /login?redirect=&lt;原路径&gt;（守卫演示说明）</td><td>BR-8 / AC-1</td></tr>
+                <tr><td><strong>D-S-08</strong></td><td>403 提示条「无管理员权限」</td><td>BR-1 / AC-9</td></tr>
+                <tr><td><strong>D-S-09</strong></td><td>探针单目标超时态：「超时」+ 时延上限 3,000ms，不阻塞其余目标</td><td>FR-H3 / AC-9</td></tr>
+              </tbody>
+            </table>
+
+            <div class="spec-h">交互规则（给 FrontendDev）</div>
+            <table class="spec">
+              <tbody>
+                <tr><td style="width:150px"><strong>自动刷新</strong></td><td>监控看板与 Muse Tab 固定 30s、探针固定 60s（OP-6 不开放配置）；倒计时环指示器；用户手动刷新立即重置计时；页面不可见时暂停（visibilitychange）。</td></tr>
+                <tr><td><strong>独立降级</strong></td><td>每个区块独立请求独立容错；失败保留区块骨架转错误面板（含重试），不阻塞相邻区块；对齐 QueueMonitorView museError 模式。加载中各区块显示<strong>独立骨架屏</strong>（区块内容容器标记 real-block），不整页遮罩。服务实例卡降级分两层（B1）：① health 端点整体失败（罕见）→ 整卡降级面板「服务状态端点不可用」；② 仅 muse2api 目标 error/timeout（常见）→ 仅该实例卡标错（红点 + chip「不可达」），其余 4 卡照常，与探针页 museDown 行为对齐。</td></tr>
+                <tr><td><strong>错误率着色</strong></td><td>统一阈值规则：&lt; 1% 默认色 · 1%–5% 警告色（--obs-degraded）· &gt; 5% 危险色（--el-color-danger）；监控看板趋势 KPI 与运营总览摘要同规则（M3）。</td></tr>
+                <tr><td><strong>403 呈现</strong></td><td>接口 403 统一 toast「无管理员权限」，停留在当前页（监控看板 / 请求日志 / 任务跟踪同此规则）；页面顶部提示条仅健康探针页演示使用（D-S-08）；路由守卫重定向规则见 D-S-07。</td></tr>
+                <tr><td><strong>破坏性操作</strong></td><td>删除单条 / 清空全部均二次确认；弹窗文案明示影响范围与不可恢复性；确认按钮 danger 实心；操作成功后列表即时更新并 toast。</td></tr>
+                <tr><td><strong>行点击下钻</strong></td><td>请求日志 / 任务表格行点击打开右侧抽屉（Esc / 遮罩关闭）；抽屉内 trace 时间线按 stage 顺序渲染，错误节点红色、中断节点紫色；<strong>★v6</strong> 时间线后恒渲染「下游链路说明」区块 + 按 <code class="inline">task:vendor:dispatch</code> 事件机器渲染「分发已确认」行（规则见下行）。</td></tr>
+                <tr><td><strong>★v6 按 ID 查询、无命中空态与断链区块</strong></td><td>① 「请求 ID」输入框提交 → 复用 detail 端点精确查询（200 开抽屉 / 404 空态引导 / 其余错误区块级错误态），输入校验白名单 [A-Za-z0-9._:@-] 违规即提示、不查询不生成命令（R10）；② 两空态场景互斥：列表筛选空 → 边界说明文案；按 ID 404 → 4 条原因 + 命令模板卡片，不得混用；③ 命令模板为前端常量（design §6.5），&lt;REQUEST_ID&gt; 动态填充，每条命令独立复制（navigator.clipboard + execCommand 降级，反馈「✓ 已复制」1.6s）；④ 断链 = 时间线后恒渲染「下游链路说明」静态区块（内容全部来自常量，事件节点零改动），「分发已确认」行仅在存在 task:vendor:dispatch 事件时渲染且不得承诺任务页检索能力（B-1 / EXP-94）；⑤ 「无下游调用」空态与断链区块可并存、语义不同、视觉可区分。</td></tr>
+                <tr><td><strong>时间展示</strong></td><td>存储 ISO 8601 UTC（BR-7），前端一律本地时区展示，格式 <code class="inline">MM-DD HH:mm:ss</code>；数字 tabular-nums。</td></tr>
+                <tr><td><strong>脱敏</strong></td><td>API Key 仅显示前 4~6 位 + …；不展示 cookie / 凭据（BR-3）；trace_json 沿用 18,000 字符截断并展示 originalLength。</td></tr>
+                <tr><td><strong>响应式</strong></td><td>断点 1100px：实例卡 5→2 列、厂商/号池双栏→单栏、迷你 KPI 4→2 列；900px 以下侧边栏收起为 icon 栏、筛选栏自动换行、表格容器横向滚动。</td></tr>
+                <tr><td><strong>无障碍</strong></td><td>状态不仅靠颜色：全部状态 chip 带文字；状态点含 pulse 动画仅作辅助；focus-visible 全局外框（表单控件不使用 outline:none）；页面真 Tab（任务跟踪 Muse / vendor）用 role=tablist / role=tab / aria-selected，分段按钮组用 role=group + aria-pressed；抽屉弹窗 role=dialog/alertdialog + Esc 关闭，打开时焦点移入、关闭后焦点还原到触发元素（实现层 ElDrawer / ElMessageBox 自带）；表格提供行内「详情」按钮保证键盘可达；正文对比度 ≥ 4.5:1。</td></tr>
+              </tbody>
+            </table>
+
+            <div class="spec-h">菜单命名与排序定稿（PRD 授权 Designer）</div>
+            <div style="font-size:12.5px; line-height:2">
+              分组名「日志与监控」，紧随「概览」之后。组内排序按使用频率与下钻逻辑：<br>
+              ① <strong>监控看板</strong>（/monitoring，总览入口）→ ② <strong>请求日志</strong>（/monitoring/requests，问题下钻）→ ③ <strong>任务跟踪</strong>（/monitoring/tasks，业务定位）→ ④ <strong>健康探针</strong>（/monitoring/health，运维动作）。
+              Issue 原文「业务任务跟踪」落位菜单名「任务跟踪」，「运营概览」落位为 /dashboard 增强区块（OP-1），不新增重复菜单。
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- 抽屉 -->
+<div class="drawer-backdrop" id="drawerBackdrop"></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+  <div class="drawer__head">
+    <div class="drawer__title" id="drawerTitle">详情</div>
+    <button class="drawer__close" id="drawerClose" aria-label="关闭">✕</button>
+  </div>
+  <div class="drawer__body" id="drawerBody"></div>
+</aside>
+
+<!-- 二次确认弹窗 -->
+<div class="modal-backdrop" id="modalBackdrop"></div>
+<div class="modal" id="confirmModal" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmBody">
+  <div class="modal__title" id="confirmTitle">⚠ 确认操作</div>
+  <div class="modal__body" id="confirmBody"></div>
+  <div class="modal__scope" id="confirmScope"></div>
+  <div class="modal__foot">
+    <button class="btn" onclick="closeConfirm()">取消</button>
+    <button class="btn btn--danger-solid" id="confirmOk">确认删除</button>
+  </div>
+</div>
+
+<script>
+/* ================= 视图与状态 ================= */
+var VIEW_META = {
+  monitoring: { group: '日志与监控', title: '监控看板', states: { normal: '正常', loading: '加载中', degraded: 'muse2api 不可达', endpointDown: '服务端点失败', unconfigured: '趋势源未配置' } },
+  requests:   { group: '日志与监控', title: '请求日志', states: { normal: '正常', loading: '加载中', empty: '列表空态', emptyById: '按 ID 无命中', error: '接口错误' } },
+  tasks:      { group: '日志与监控', title: '任务跟踪', states: { normal: '正常', loading: '加载中', emptyMuse: 'Muse 任务空', emptyVendor: 'vendor 空', degraded: 'muse2api 不可达' } },
+  health:     { group: '日志与监控', title: '健康探针', states: { normal: '正常', idle: '未探测', timeout: '单目标超时', museDown: 'muse2api 停止' } },
+  dashboard:  { group: '概览', title: '运营总览', states: { normal: '正常' } },
+  forbidden:  { group: '—', title: '无权限态', states: {} },
+  spec:       { group: '设计说明', title: 'Token 与映射', states: {} }
+};
+var currentView = 'monitoring';
+
+function renderStateButtons() {
+  var box = document.getElementById('protoStates');
+  var meta = VIEW_META[currentView];
+  var html = '<span class="proto-group__label">状态</span>';
+  Object.keys(meta.states).forEach(function (k, i) {
+    html += '<button class="proto-btn' + (i === 0 ? ' is-on' : '') + '" data-st="' + k + '">' + meta.states[k] + '</button>';
+  });
+  box.innerHTML = html;
+  box.querySelectorAll('button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      box.querySelectorAll('button').forEach(function (x) { x.classList.remove('is-on'); });
+      b.classList.add('is-on');
+      applyState(currentView, b.getAttribute('data-st'));
+    });
+  });
+}
+
+function applyState(view, st) {
+  var el = document.getElementById('view-' + view);
+  if (!el) return;
+  el.setAttribute('data-state', st === 'normal' ? 'normal' : st);
+  /* 页面级状态 */
+  if (view === 'monitoring') {
+    /* B1：两层降级——endpointDown 整卡面板；degraded 仅 muse2api 单卡标错（对齐探针页 museDown） */
+    var svcCard = document.getElementById('mf-svc-card');
+    var poolCard = document.getElementById('mf-pool-card');
+    var trendCard = document.getElementById('mf-trend-card');
+    svcCard.classList.remove('is-degraded');
+    poolCard.classList.remove('is-degraded');
+    if (trendCard) trendCard.classList.remove('is-unconfig');
+    var museSvc = svcCard.querySelector('.svc-card');
+    if (museSvc) {
+      museSvc.classList.toggle('is-err', st === 'degraded');
+      var mDot = museSvc.querySelector('.dot'), mChip = museSvc.querySelector('.chip');
+      if (st === 'degraded') { mDot.className = 'dot dot--err'; mChip.className = 'chip chip--err'; mChip.textContent = '不可达'; }
+      else { mDot.className = 'dot dot--ok dot--pulse'; mChip.className = 'chip chip--ok'; mChip.textContent = '就绪'; }
+    }
+    var headChip = document.getElementById('mf-svc-head');
+    if (headChip) {
+      if (st === 'degraded') { headChip.className = 'chip chip--degraded'; headChip.innerHTML = '<span class="dot dot--warn"></span>4 实例可达 · 1 不可达'; }
+      else { headChip.className = 'chip chip--ok'; headChip.innerHTML = '<span class="dot dot--ok"></span>5 实例可达'; }
+    }
+    if (st === 'degraded') poolCard.classList.add('is-degraded');       /* muse2api 代理不可达 → 号池摘要整卡降级 */
+    if (st === 'endpointDown') svcCard.classList.add('is-degraded');    /* health 端点整体失败 → 实例状态整卡降级 */
+    if (st === 'unconfigured' && trendCard) trendCard.classList.add('is-unconfig');
+    if (st === 'loading') el.setAttribute('data-state', 'loading');
+  }
+  if (view === 'tasks') {
+    var musePane = document.getElementById('musePane');
+    var vendorEmpty = document.querySelector('#pane-vendor .state-empty');
+    var vendorTable = document.querySelector('#pane-vendor .table-wrap');
+    var vendorPager = document.querySelector('#pane-vendor .pager');
+    musePane.classList.remove('is-degraded');
+    vendorEmpty.style.display = 'none'; vendorTable.style.display = ''; if (vendorPager) vendorPager.style.display = '';
+    el.setAttribute('data-state', 'normal');
+    if (st === 'emptyMuse') { el.setAttribute('data-state', 'empty'); }
+    if (st === 'loading') { el.setAttribute('data-state', 'loading'); }
+    if (st === 'emptyVendor') { vendorEmpty.style.display = 'block'; vendorTable.style.display = 'none'; if (vendorPager) vendorPager.style.display = 'none'; }
+    if (st === 'degraded') { musePane.classList.add('is-degraded'); }
+  }
+  if (view === 'health') {
+    el.setAttribute('data-state', 'normal');
+    document.getElementById('histList').style.display = '';
+    document.getElementById('health403').style.display = 'none';
+    resetProbeRows();
+    if (st === 'idle') {
+      document.getElementById('probeHistCard').setAttribute('data-state', 'empty');
+    } else {
+      document.getElementById('probeHistCard').setAttribute('data-state', 'normal');
+    }
+    if (st === 'timeout') setProbe('ph-bridge', 'timeout', '超时', '3,000');
+    if (st === 'museDown') { setProbe('ph-muse-z', 'err', '异常', '—'); setProbe('ph-muse-r', 'err', '异常', '—'); }
+  }
+}
+
+function setProbe(id, cls, label, lat) {
+  var row = document.getElementById(id);
+  if (!row) return;
+  var dot = row.querySelector('.dot'), chip = row.querySelector('[data-st]'), latEl = row.querySelector('.probe-row__lat');
+  dot.className = 'dot dot--' + (cls === 'err' ? 'err' : cls === 'timeout' ? 'timeout' : cls === 'degraded' ? 'warn' : 'ok');
+  chip.className = 'chip chip--' + cls; chip.textContent = label;
+  latEl.innerHTML = '<strong>' + lat + '</strong>' + (cls === 'normal' ? ' ms' : '');
+}
+function resetProbeRows() {
+  setProbe('ph-muse-z', 'normal', '正常', '12');
+  setProbe('ph-muse-r', 'normal', '正常', '15');
+  setProbe('ph-api-v', 'normal', '正常', '8');
+  setProbe('ph-api-r', 'normal', '正常', '9');
+  setProbe('ph-pg', 'normal', '正常', '3');
+  setProbe('ph-redis', 'normal', '正常', '2');
+  setProbe('ph-bridge', 'normal', '正常', '11');
+}
+
+function setState(view, st) {
+  var box = document.getElementById('protoStates');
+  var btn = box.querySelector('button[data-st="' + st + '"]');
+  if (btn) btn.click(); else applyState(view, st);
+}
+
+function switchView(name) {
+  currentView = name;
+  document.querySelectorAll('.view').forEach(function (v) { v.classList.remove('is-active'); });
+  document.getElementById('view-' + name).classList.add('is-active');
+  document.querySelectorAll('#protoViews button').forEach(function (b) {
+    b.classList.toggle('is-on', b.getAttribute('data-view') === name);
+  });
+  /* rail 高亮 */
+  document.querySelectorAll('.admin-nav__item[data-nav]').forEach(function (b) {
+    b.classList.toggle('is-active', b.getAttribute('data-nav') === name);
+  });
+  var meta = VIEW_META[name];
+  document.getElementById('bcGroup').textContent = meta.group === '—' ? '设计稿' : meta.group;
+  document.getElementById('bcTitle').textContent = meta.title;
+  renderStateButtons();
+  /* 默认应用第一个状态 */
+  var first = Object.keys(meta.states)[0];
+  if (first) applyState(name, first);
+}
+
+document.querySelectorAll('#protoViews button').forEach(function (b) {
+  b.addEventListener('click', function () { switchView(b.getAttribute('data-view')); });
+});
+document.querySelectorAll('.admin-nav__item[data-nav]').forEach(function (b) {
+  b.addEventListener('click', function () { switchView(b.getAttribute('data-nav')); });
+});
+document.querySelectorAll('[data-bp]').forEach(function (b) {
+  b.addEventListener('click', function () {
+    document.querySelectorAll('[data-bp]').forEach(function (x) { x.classList.remove('is-on'); });
+    b.classList.add('is-on');
+    document.getElementById('shell').classList.toggle('is-narrow', b.getAttribute('data-bp') === 'narrow');
+  });
+});
+document.getElementById('collapseBtn').addEventListener('click', function () {
+  document.getElementById('rail').classList.toggle('is-collapsed');
+});
+
+/* 区块级重试演示 */
+function blockRetry(btn) {
+  var card = btn.closest('.degradable');
+  btn.textContent = '重试中…'; btn.disabled = true;
+  setTimeout(function () { card.classList.remove('is-degraded'); btn.disabled = false; btn.textContent = '重试'; }, 900);
+}
+function museRetry() {
+  var btn = document.querySelector('#musePane .degrade-panel button');
+  btn.textContent = '重试中…'; btn.disabled = true;
+  setTimeout(function () {
+    document.getElementById('musePane').classList.remove('is-degraded');
+    btn.disabled = false; btn.textContent = '重试';
+  }, 900);
+}
+function vendorEmptyOff() { setState('tasks', 'normal'); }
+
+/* ================= 趋势图（SVG，按范围重绘） ================= */
+var TREND_DATA = {
+  '1h':  { pts: ['55m','50m','45m','40m','35m','30m','25m','20m','15m','10m','5m','now'],
+           total: [42,51,48,60,58,66,72,64,59,68,74,71], err: [0.5,0.8,0.4,1.2,0.6,0.9,2.1,0.7,0.5,0.8,0.6,0.9],
+           kpi: ['813', '0.9%', '12', '5'] },
+  '24h': { pts: ['00','02','04','06','08','10','12','14','16','18','20','22'],
+           total: [120,86,64,58,95,210,340,365,310,288,255,232], err: [0.4,0.3,0.2,0.5,0.8,0.6,1.1,0.9,1.4,0.8,0.6,0.7],
+           kpi: ['2,423', '0.8%', '31', '14'] },
+  '7d':  { pts: ['12-23','12-24','12-25','12-26','12-27','12-28','12-29'],
+           total: [1580,1712,1645,1822,1905,1860,2423], err: [1.1,0.9,1.4,0.8,0.6,0.9,0.8],
+           kpi: ['12,947', '0.9%', '168', '72'] }
+};
+function renderTrend(range) {
+  var d = TREND_DATA[range];
+  document.getElementById('kpi-total').textContent = d.kpi[0];
+  var errEl = document.getElementById('kpi-err');
+  errEl.textContent = d.kpi[1];
+  /* M3：错误率阈值着色——<1% 默认色 · 1%–5% 警告 · >5% 危险 */
+  var errV = parseFloat(d.kpi[1]);
+  errEl.style.color = errV > 5 ? 'var(--el-color-danger)' : errV >= 1 ? 'var(--obs-degraded)' : '';
+  document.getElementById('kpi-slow').textContent = d.kpi[2];
+  document.getElementById('kpi-abort').textContent = d.kpi[3];
+  var W = 720, H = 210, padL = 44, padR = 48, padT = 14, padB = 26;
+  var innerR = W - padR - 8;
+  var iw = innerR - padL - 8, ih = H - padT - padB;
+  var maxT = Math.max.apply(null, d.total) * 1.15;
+  var n = d.total.length, step = iw / (n - 1);
+  var maxE = 4;
+  var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg" role="img">';
+  /* 网格 + 左轴刻度 */
+  for (var g = 0; g <= 4; g++) {
+    var gy = padT + ih - (ih * g / 4);
+    svg += '<line x1="' + padL + '" y1="' + gy + '" x2="' + innerR + '" y2="' + gy + '" stroke="#f1f5f9" stroke-width="1"/>';
+    svg += '<text x="' + (padL - 6) + '" y="' + (gy + 3.5) + '" text-anchor="end" font-size="9.5" fill="#94a3b8">' + Math.round(maxT * g / 4) + '</text>';
+    svg += '<text x="' + (W - padR + 6) + '" y="' + (gy + 3.5) + '" font-size="9.5" fill="#94a3b8">' + (maxE * (4 - g) / 4).toFixed(1) + '%</text>';
+  }
+  /* 柱：请求量 */
+  var bw = Math.min(26, step * 0.5);
+  for (var i = 0; i < n; i++) {
+    var h = d.total[i] / maxT * ih;
+    var x = padL + 8 + step * i - bw / 2, y = padT + ih - h;
+    svg += '<rect x="' + x + '" y="' + y + '" width="' + bw + '" height="' + h + '" rx="3" fill="#2563eb" opacity="0.82"><title>' + d.pts[i] + ' · 请求量 ' + d.total[i] + '</title></rect>';
+  }
+  /* 线：错误率 */
+  var pts = [];
+  for (var j = 0; j < n; j++) {
+    var px = padL + 8 + step * j, py = padT + ih - (d.err[j] / maxE) * ih;
+    pts.push(px + ',' + py);
+  }
+  svg += '<polyline points="' + pts.join(' ') + '" fill="none" stroke="#ef4444" stroke-width="2" stroke-linejoin="round"/>';
+  for (var k2 = 0; k2 < n; k2++) {
+    var cx = padL + 8 + step * k2, cy = padT + ih - (d.err[k2] / maxE) * ih;
+    svg += '<circle cx="' + cx + '" cy="' + cy + '" r="3" fill="#fff" stroke="#ef4444" stroke-width="1.8"><title>' + d.pts[k2] + ' · 错误率 ' + d.err[k2] + '%</title></circle>';
+  }
+  /* X 轴标签 */
+  for (var m = 0; m < n; m++) {
+    svg += '<text x="' + (padL + 8 + step * m) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="9.5" fill="#94a3b8">' + d.pts[m] + '</text>';
+  }
+  svg += '</svg>';
+  document.getElementById('trendChart').innerHTML = svg;
+}
+document.querySelectorAll('#trendRange .seg__item').forEach(function (b) {
+  b.addEventListener('click', function () {
+    document.querySelectorAll('#trendRange .seg__item').forEach(function (x) { x.classList.remove('is-on'); x.setAttribute('aria-pressed', 'false'); });
+    b.classList.add('is-on'); b.setAttribute('aria-pressed', 'true');
+    renderTrend(b.getAttribute('data-range'));
+  });
+});
+
+/* 手动刷新演示 */
+function wireRefresh(btnId, target) {
+  var btn = document.getElementById(btnId);
+  btn.addEventListener('click', function () {
+    btn.classList.add('is-loading');
+    var old = btn.innerHTML;
+    btn.innerHTML = '<span class="spinner"></span>刷新中';
+    setTimeout(function () { btn.classList.remove('is-loading'); btn.innerHTML = old; }, 1000);
+  });
+}
+wireRefresh('mf-refresh');
+wireRefresh('muse-refresh');
+
+/* 自动刷新倒计时（装饰性演示） */
+var mfLeft = 18;
+setInterval(function () {
+  mfLeft = mfLeft > 0 ? mfLeft - 1 : 30;
+  var el = document.getElementById('mf-count');
+  if (el) el.textContent = mfLeft;
+}, 1000);
+
+/* ================= 请求日志：范围切换 / 行抽屉 ================= */
+document.querySelectorAll('#reqRange .seg__item').forEach(function (b) {
+  b.addEventListener('click', function () {
+    document.querySelectorAll('#reqRange .seg__item').forEach(function (x) { x.classList.remove('is-on'); x.setAttribute('aria-pressed', 'false'); });
+    b.classList.add('is-on'); b.setAttribute('aria-pressed', 'true');
+    document.getElementById('customRange').style.display = b.getAttribute('data-r') === 'custom' ? 'flex' : 'none';
+  });
+});
+
+/* M5：pageSize 切换（design.md §6.3：50 / 100 / 200，上限 500） */
+document.getElementById('reqPageSize').addEventListener('change', function () {
+  var ps = parseInt(this.value, 10);
+  document.getElementById('reqPageInfo').textContent = '共 128 条 · 第 1 / ' + Math.ceil(128 / ps) + ' 页 · 每页 ' + this.value + ' 条';
+});
+
+/* M4：任务跟踪 Tab2 时间范围「自定义」展开起止输入（复用请求日志 customRange 模式） */
+document.getElementById('flt-t2-range').addEventListener('change', function () {
+  document.getElementById('customRangeT2').style.display = this.value === '自定义' ? 'flex' : 'none';
+});
+
+var TRACE_DETAILS = {
+  t1: {
+    title: '请求详情 · POST /api/generate',
+    fields: [['request_id', 'req_a3f8e2'], ['开始时间', '2026-12-29 09:21:02（本地时区，UTC 存储 BR-7）'], ['状态码 / stage', '200 · vendor-call'], ['耗时', '32,480 ms（≥ 慢阈值 30,000 ms，故落库）'], ['用户 / API Key', 'u1024 · ak_9f2e…（脱敏 BR-3）'], ['aborted', 'false']],
+    timeline: [
+      { stage: 'request.received', t: '+0 ms', desc: '进入 requestTrace 中间件', cls: '' },
+      { stage: 'auth.verify', t: '+3 ms', desc: 'API Key 校验通过', cls: '' },
+      { stage: 'handler.enter', t: '+5 ms', desc: '进入生成路由处理', cls: '' },
+      { stage: 'vendor.dispatch', t: '+18 ms', desc: '经 /admin/muse-pool 转发 muse2api', cls: '' },
+      { stage: 'task:vendor:dispatch', t: '+19 ms', desc: '分发 muse 异步任务（真实事件，「已关联」行机器判定锚，task.service.ts:2492）', cls: '', meta: { vendor: 'muse', taskKind: 'image' } },
+      { stage: 'vendor.stream', t: '+31,980 ms', desc: '上游流式返回中（耗时主体）', cls: '' },
+      { stage: 'response.sent', t: '+32,480 ms', desc: '响应完成 status=200，判定慢请求落库', cls: '' }
+    ],
+    truncated: null
+  },
+  t2: {
+    title: '请求详情 · GET /api/tasks/tk_7f3a/stream',
+    fields: [['request_id', 'req_c91b04'], ['开始时间', '2026-12-29 09:19:47'], ['状态码 / stage', '无响应（中断）· sse-stream'], ['中断耗时 abortedAtMs', '12,032 ms（客户端主动断开）'], ['用户 / API Key', 'u1024 · ak_9f2e…'], ['aborted', 'true → 落库']],
+    timeline: [
+      { stage: 'request.received', t: '+0 ms', desc: 'SSE 订阅任务流', cls: '' },
+      { stage: 'stream.open', t: '+12 ms', desc: '事件流建立', cls: '' },
+      { stage: 'client.abort', t: '+12,032 ms', desc: '客户端中断连接（aborted=true，无响应状态码）', cls: 'is-abort' },
+      { none: true, text: '该请求无下游调用：SSE 订阅仅维护事件流，未产生对外部服务的请求。此空态（本进程内无事件）≠ 下方「下游链路说明」区块（跨进程处理不可按本请求 ID 追溯），两者可并存且语义不同' }
+    ],
+    truncated: null
+  },
+  t3: {
+    title: '请求详情 · POST /api/generate (502)',
+    fields: [['request_id', 'req_b77d10'], ['开始时间', '2026-12-29 09:18:15'], ['状态码 / stage', '502 · vendor-call'], ['耗时', '30,911 ms'], ['用户 / API Key', 'u2077 · ak_3b81…'], ['aborted', 'false']],
+    timeline: [
+      { stage: 'request.received', t: '+0 ms', desc: '', cls: '' },
+      { stage: 'vendor.dispatch', t: '+22 ms', desc: '转发 muse2api', cls: '' },
+      { stage: 'vendor.error', t: '+30,880 ms', desc: '上游返回错误（计入错误率：5xx）', cls: 'is-err' },
+      { stage: 'response.sent', t: '+30,911 ms', desc: '返回 502，判定慢 + 错误，落库', cls: 'is-err' }
+    ],
+    truncated: null
+  },
+  t4: {
+    title: '请求详情 · POST /api/generate（慢 + 中断）',
+    fields: [['request_id', 'req_d20f57'], ['开始时间', '2026-12-29 09:03:58'], ['状态码 / stage', '200 · vendor-call'], ['耗时', '45,780 ms（客户端在中途断开，服务端完成）'], ['用户 / API Key', 'u1024 · ak_9f2e…'], ['aborted', 'true']],
+    timeline: [
+      { stage: 'vendor.stream', t: '+18,400 ms', desc: '客户端断开（aborted=true）', cls: 'is-abort' },
+      { stage: 'server.completed', t: '+45,780 ms', desc: '服务端继续完成并落库', cls: '' }
+    ],
+    truncated: { cur: '18,000', orig: '24,532' }
+  }
+};
+/* ★v6 design §6.6 常量演示：断链下游清单（实现时置于 src/constants/observability.ts，区块恒渲染、内容取常量） */
+var BROKEN_DOWNSTREAM = [
+  { name: 'media-worker（Go）', link: 'gRPC', miss: 'RPC 未携带请求 ID metadata' },
+  { name: 'agents-bridge 对话链路', link: 'HTTP /chat', miss: '未携带请求 ID 头' },
+  { name: '异步 worker ×3', link: 'BullMQ', miss: 'payload 未携带请求 ID' }
+];
+function openDrawer(kind, key) {
+  var body = document.getElementById('drawerBody');
+  var title = document.getElementById('drawerTitle');
+  if (kind === 'trace') {
+    var d = TRACE_DETAILS[key];
+    title.textContent = d.title;
+    var html = '<dl class="dl">';
+    d.fields.forEach(function (f) { html += '<dt>' + f[0] + '</dt><dd>' + f[1] + '</dd>'; });
+    html += '</dl><div style="font-size:13px; font-weight:700; margin-bottom:12px">trace 事件时间线</div><div class="timeline">';
+    d.timeline.forEach(function (e) {
+      /* ★v6：none 节点 = 「无下游调用」空态（既有行为）；事件节点不再承载断链标注（断链改为时间线后静态区块） */
+      if (e.none) { html += '<div class="tl-none"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0"><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></svg><span>' + e.text + '</span></div>'; return; }
+      html += '<div class="tl-item ' + e.cls + '"><div class="tl-item__stage">' + e.stage + ' <span class="tl-item__t">' + e.t + '</span></div>' + (e.desc ? '<div class="tl-item__desc">' + e.desc + '</div>' : '') + '</div>';
+    });
+    html += '</div>';
+    /* ★v6 design §6.6：「已关联」行——仅当 events 存在 task:vendor:dispatch（机器判定锚）时渲染；
+       文案口径按 Leader steer（ArchReviewer B-1）：禁用「已按请求 ID 关联 / 可在任务跟踪页检索」（映射落库属 EXP-94） */
+    var disp = null;
+    d.timeline.forEach(function (e) { if (e.stage === 'task:vendor:dispatch') disp = e; });
+    if (disp) html += '<div class="assoc-row"><span class="chip chip--ok">分发已确认</span><span>muse2api 异步任务分发已发生（vendor=' + disp.meta.vendor + ' · taskKind=' + disp.meta.taskKind + '，见事件 meta）；任务 ID 与本请求 ID 的映射暂未落库，暂不可在任务跟踪页按请求 ID 检索（EXP-94 落地后开通）</span></div>';
+    /* ★v6 design §6.6：下游链路说明区块——时间线后恒渲染静态区块（不依赖事件判定），内容来自前端常量 */
+    html += '<div class="dl-link-block"><div class="dl-link-block__head"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 14a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/></svg>下游链路说明 <span class="chip--unknown" style="margin-left:2px">恒渲染</span></div>' +
+      '<div class="dl-link-block__note">时间线仅覆盖 hono-api 进程内事件；以下下游的处理<strong>即使发生也不携带本请求 ID</strong>，不会出现在本时间线与按 ID 检索结果中。</div>';
+    BROKEN_DOWNSTREAM.forEach(function (x) {
+      html += '<div class="dl-link-item"><span class="chip--unknown">未知 / 断链</span><span><span class="dl-link-item__name">' + x.name + '</span> · ' + x.link + ' · ' + x.miss + '</span></div>';
+    });
+    html += '<div class="dl-link-foot">发送端传播改造另行立项（EXP-95）；三跳是否发生不可判定，本区块为固定说明而非逐跳事实（design v2 R9）。</div></div>';
+    if (d.truncated) {
+      html += '<div style="margin-top:18px"><div class="truncate-tag">✂ trace_json 已截断：当前 ' + d.truncated.cur + ' / 原始 ' + d.truncated.orig + ' 字符（originalLength，上限 18,000）</div></div>';
+      html += '<pre class="json-viewer" style="margin-top:10px">{\n  "truncated": true,\n  "originalLength": ' + d.truncated.orig.replace(',', '') + ',\n  "preview": "…stage events（截断预览）"\n}</pre>';
+    }
+    body.innerHTML = html;
+  }
+  if (kind === 'task') {
+    var T = TASK_DETAILS[key];
+    title.textContent = T.title;
+    var h = '<dl class="dl">';
+    T.fields.forEach(function (f) { h += '<dt>' + f[0] + '</dt><dd>' + f[1] + '</dd>'; });
+    h += '</dl>';
+    if (T.error) h += '<div style="font-size:13px; font-weight:700; margin-bottom:8px">原始错误（重试超期不覆盖）</div><pre class="json-viewer">' + T.error + '</pre>';
+    if (T.payload) h += '<div style="font-size:13px; font-weight:700; margin:14px 0 8px">payload 摘要</div><pre class="json-viewer">' + T.payload + '</pre>';
+    body.innerHTML = h;
+  }
+  document.getElementById('drawer').classList.add('is-open');
+  document.getElementById('drawerBackdrop').classList.add('is-open');
+}
+var TASK_DETAILS = {
+  m1: { title: 'Muse 任务 · tk_7f3a（image · processing）', fields: [['任务 ID / 类型', 'tk_7f3a · image'], ['状态（原始）', 'processing → 展示「进行中」'], ['执行账号', 'muse_03'], ['Prompt', '赛博朋克城市夜景，霓虹雨夜，8k'], ['排队耗时', '1.2 s（队列预算独立计时）'], ['纯生成耗时', '8.4 s（进行中，自获得并发槽起算）'], ['总耗时', '—（完成后汇总）'], ['attempt', '1'], ['创建时间', '2026-12-29 09:20:58']], error: null },
+  m2: { title: 'Muse 任务 · tk_9e21（video · queued）', fields: [['任务 ID / 类型', 'tk_9e21 · video'], ['状态（原始）', 'queued → 展示「进行中」'], ['执行账号', '—（尚未获得账号）'], ['Prompt', '产品宣传 15s'], ['排队耗时', '0m12s（等待并发槽与账号）'], ['attempt', '0'], ['创建时间', '2026-12-29 09:21:10']], error: null },
+  m3: { title: 'Muse 任务 · tk_88c0（image · succeeded）', fields: [['任务 ID / 类型', 'tk_88c0 · image'], ['状态（原始）', 'succeeded → 展示「成功」'], ['执行账号', 'muse_01'], ['Prompt', '水彩风格的猫'], ['排队 / 生成 / 总耗时', '0.8 s / 6.2 s / 7.0 s（三段独立计时）'], ['attempt', '1'], ['创建时间', '2026-12-29 09:18:33']], error: null },
+  m4: { title: 'Muse 任务 · tk_7b55（chat · failed）', fields: [['任务 ID / 类型', 'tk_7b55 · chat'], ['状态（原始）', 'failed → 展示「失败」'], ['执行账号', 'muse_02'], ['Prompt', '总结本周报告'], ['排队 / 生成 / 总耗时', '0.5 s / 3.1 s / 3.6 s'], ['attempt', '3（重试超期）'], ['创建时间', '2026-12-29 09:15:02']], error: 'Upstream timeout after 3 attempts\nlast_error: ECONNRESET @ vendor.stream (+3,102ms)\naccount: muse_02', payload: null },
+  m5: { title: 'Muse 任务 · tk_6a19（audio · succeeded）', fields: [['任务 ID / 类型', 'tk_6a19 · audio'], ['状态（原始）', 'succeeded → 展示「成功」'], ['执行账号', 'muse_01'], ['排队 / 生成 / 总耗时', '0.4 s / 4.8 s / 5.2 s'], ['attempt', '1'], ['创建时间', '2026-12-29 09:12:47']], error: null },
+  v1: { title: 'vendor 调用 · muse / image / tk_88c0', fields: [['vendor / 类型', 'muse · image'], ['状态', 'succeeded → 展示「成功」'], ['用户 / 任务 ID', 'u1024 · tk_88c0'], ['耗时', '6,204 ms'], ['时间', '2026-12-29 09:18:40']], payload: '{\n  "request": { "kind": "image", "prompt": "水彩风格的猫", "size": "1024x1024" },\n  "response": { "mediaId": "md_5521", "durationMs": 6204 }\n}' },
+  v2: { title: 'vendor 调用 · muse / video / tk_9d02', fields: [['vendor / 类型', 'muse · video'], ['状态', 'running → 展示「进行中」'], ['用户 / 任务 ID', 'u2077 · tk_9d02'], ['耗时', '—（进行中）'], ['时间', '2026-12-29 09:20:11']], payload: '{\n  "request": { "kind": "video", "durationSec": 15 },\n  "response": { "streaming": true }\n}' },
+  v3: { title: 'vendor 调用 · deepseek-bridge / chat / tk_7b55', fields: [['vendor / 类型', 'deepseek-bridge · chat'], ['状态', 'failed → 展示「失败」'], ['用户 / 任务 ID', 'u0731 · tk_7b55'], ['耗时', '3,102 ms'], ['错误', 'ECONNRESET'], ['时间', '2026-12-29 09:15:05']], payload: '{\n  "request": { "kind": "chat", "messages": 4 },\n  "error": "ECONNRESET"\n}' },
+  v4: { title: 'vendor 调用 · muse / image / tk_6c44', fields: [['vendor / 类型', 'muse · image'], ['状态', 'succeeded → 展示「成功」'], ['用户 / 任务 ID', 'u1180 · tk_6c44'], ['耗时', '5,890 ms'], ['时间', '2026-12-29 09:11:22']], payload: '{\n  "request": { "kind": "image" },\n  "response": { "mediaId": "md_5498" }\n}' },
+  v5: { title: 'vendor 调用 · muse / audio / tk_6a19', fields: [['vendor / 类型', 'muse · audio'], ['状态', 'succeeded → 展示「成功」'], ['用户 / 任务 ID', 'u0903 · tk_6a19'], ['耗时', '4,802 ms'], ['时间', '2026-12-29 09:12:51']], payload: '{\n  "request": { "kind": "audio", "text": "TTS 导出·第一章" },\n  "response": { "mediaId": "md_5470" }\n}' }
+};
+function openTaskDrawer(key) { openDrawer('task', key); }
+
+/* ★v6 空态引导：排查命令一键复制（design §6.5；每条命令独立复制，复制填充后的纯文本，自动剥离高亮标签） */
+function fallbackCopy(text) {
+  var ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); } catch (e) {}
+  document.body.removeChild(ta);
+}
+function copyProbeCmd(btn) {
+  var text = btn.closest('.cmd-row').querySelector('.cmd-card__code').textContent;
+  var done = function () {
+    var prev = btn.innerHTML;
+    btn.classList.add('is-copied');
+    btn.innerHTML = '✓ 已复制';
+    setTimeout(function () { btn.classList.remove('is-copied'); btn.innerHTML = prev; }, 1600);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text); done(); });
+  } else { fallbackCopy(text); done(); }
+}
+
+document.getElementById('reqTable').addEventListener('click', function (e) {
+  var tr = e.target.closest('tr[data-detail]');
+  if (tr) openDrawer('trace', tr.getAttribute('data-detail'));
+});
+document.querySelectorAll('#view-tasks tr[data-task]').forEach(function (tr) {
+  tr.addEventListener('click', function () { openDrawer('task', tr.getAttribute('data-task')); });
+});
+document.querySelectorAll('#vendorTable tr[data-vendor]').forEach(function (tr) {
+  tr.addEventListener('click', function () { openDrawer('task', tr.getAttribute('data-vendor')); });
+});
+
+/* ================= Tabs ================= */
+document.querySelectorAll('#tasksCard .tab').forEach(function (b) {
+  b.addEventListener('click', function () {
+    document.querySelectorAll('#tasksCard .tab').forEach(function (x) { x.classList.remove('is-on'); x.setAttribute('aria-selected', 'false'); });
+    b.classList.add('is-on'); b.setAttribute('aria-selected', 'true');
+    document.querySelectorAll('#tasksCard .tab-pane').forEach(function (p) { p.classList.remove('is-on'); });
+    document.getElementById('pane-' + b.getAttribute('data-tab')).classList.add('is-on');
+  });
+});
+
+/* ================= 抽屉 / 弹窗开关 ================= */
+function closeDrawer() {
+  document.getElementById('drawer').classList.remove('is-open');
+  document.getElementById('drawerBackdrop').classList.remove('is-open');
+}
+document.getElementById('drawerClose').addEventListener('click', closeDrawer);
+document.getElementById('drawerBackdrop').addEventListener('click', closeDrawer);
+
+var CONFIRM = {
+  one: { title: '⚠ 确认删除任务', body: '将删除 Muse 任务 <span class="t-mono">tk_7f3a</span>。删除后该任务记录不可恢复（不影响已生成媒体文件）。', scope: '影响范围：仅此 1 条任务记录', ok: '确认删除' },
+  clear: { title: '⚠ 确认清空全部任务', body: '将清空 muse2api 的<strong>全部任务记录</strong>（含未在列表展示的历史记录，当前列表仅显示最近 20 条），此操作不可恢复。', scope: '影响范围：全部任务记录（不止列表 20 条，不可恢复）', ok: '确认清空' }
+};
+var confirmKind = 'one';
+function openConfirm(kind) {
+  confirmKind = kind;
+  var c = CONFIRM[kind];
+  document.getElementById('confirmTitle').textContent = c.title;
+  document.getElementById('confirmBody').innerHTML = c.body;
+  var sc = document.getElementById('confirmScope');
+  sc.className = 'modal__scope ' + (kind === 'one' ? 'modal__scope--one' : 'modal__scope--all');
+  sc.textContent = c.scope;
+  document.getElementById('confirmOk').textContent = c.ok;
+  document.getElementById('confirmModal').classList.add('is-open');
+  document.getElementById('modalBackdrop').classList.add('is-open');
+}
+function closeConfirm() {
+  document.getElementById('confirmModal').classList.remove('is-open');
+  document.getElementById('modalBackdrop').classList.remove('is-open');
+}
+document.getElementById('confirmOk').addEventListener('click', function () {
+  closeConfirm();
+  /* 演示：删除后移除对应行 */
+  if (confirmKind === 'one') {
+    var row = document.querySelector('#pane-muse tr[data-task="m1"]');
+    if (row) row.remove();
+  } else {
+    document.querySelectorAll('#pane-muse tbody tr').forEach(function (r) { r.remove(); });
+    setState('tasks', 'emptyMuse');
+  }
+});
+document.getElementById('modalBackdrop').addEventListener('click', closeConfirm);
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape') { closeDrawer(); closeConfirm(); }
+});
+
+/* ================= 探测模拟 ================= */
+document.getElementById('probeBtn').addEventListener('click', function () {
+  var btn = this;
+  btn.classList.add('is-loading');
+  var old = btn.innerHTML;
+  btn.innerHTML = '<span class="spinner"></span>探测中…';
+  setTimeout(function () {
+    btn.classList.remove('is-loading');
+    btn.innerHTML = old;
+    resetProbeRows();
+    document.querySelectorAll('.probe-row .dot:not(.dot--muted)').forEach(function (d) { d.classList.add('dot--pulse'); });
+    var histCard = document.getElementById('probeHistCard');
+    histCard.setAttribute('data-state', 'normal');
+    var now = new Date();
+    var pad = function (x) { return String(x).padStart(2, '0'); };
+    var t = pad(now.getMonth() + 1) + '-' + pad(now.getDate()) + ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
+    var item = document.createElement('div');
+    item.className = 'hist-item is-new';
+    item.innerHTML = '<span class="hist-item__time">' + t + '</span><span class="hist-item__dur t-num">1.7s</span><span class="chip chip--ok">7 目标正常</span><span class="hist-item__new">NEW</span>';
+    document.getElementById('histList').prepend(item);
+    /* 上轮时间更新 */
+    document.querySelector('#view-health .page-toolbar-group .t-muted').textContent = '上轮 ' + t.slice(6) + ' · 全轮 1.7s · 7 目标';
+  }, 1200);
+});
+
+/* ================= 初始化 ================= */
+renderTrend('24h');
+renderStateButtons();
+</script>
+</body>
+</html>

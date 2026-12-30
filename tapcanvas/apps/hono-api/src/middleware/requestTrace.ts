@@ -2,8 +2,13 @@ import type { Next } from "hono";
 import type { AppContext } from "../types";
 import { appendTraceEvent, ensureRequestId, getTraceSnapshot, initTrace } from "../trace";
 import { insertApiRequestLog, stringifyTraceJson } from "../modules/observability/request-logs.repo";
+import { incrementRequestMetrics, resolveSlowThresholdMs } from "../modules/observability/request-metrics";
+import {
+	incrementErrorLogCounter,
+	readErrorLogPolicyWithNodeFallback,
+	shouldPersistError,
+} from "../modules/observability/error-log-policy";
 
-const DEFAULT_SLOW_MS = 30_000;
 const DEFAULT_HEARTBEATS_MS = [30_000, 120_000, 600_000, 1_800_000];
 
 function parseNumberEnv(raw: unknown): number | null {
@@ -13,9 +18,9 @@ function parseNumberEnv(raw: unknown): number | null {
 }
 
 function getSlowThresholdMs(c: AppContext): number {
-	const raw = parseNumberEnv((c.env as any).REQUEST_TRACE_SLOW_MS);
-	if (typeof raw === "number" && raw > 0) return raw;
-	return DEFAULT_SLOW_MS;
+	// EXP-92 D2：阈值解析切至共享 helper，与 OBS-02 读取端同源防漂移；
+	// Node 运行时 c.env 只拷贝选定 key，显式注入缺失时回退 process.env。
+	return resolveSlowThresholdMs((c.env as Record<string, unknown>)?.REQUEST_TRACE_SLOW_MS);
 }
 
 function getHeartbeatThresholdsMs(c: AppContext): number[] {
@@ -158,8 +163,51 @@ export async function requestTraceMiddleware(c: AppContext, next: Next) {
 			apiKeyId: typeof apiKeyId === "string" ? apiKeyId : null,
 		});
 
+		// EXP-92 OP-3：Redis 分钟桶指标写入（fire-and-forget，桶按请求开始分钟归属，
+		// 跨分钟请求不拆分）。同步函数无 await；Redis 未配置/写失败静默丢弃（R1）。
+		try {
+			incrementRequestMetrics({ startedAtMs, status, aborted, isSlow });
+		} catch {
+			// 永不影响请求
+		}
+
 		// Persist detailed trace to DB only for slow or aborted requests (write budget)
-		if (aborted || isSlow) {
+		// EXP-94 改进点 1：新增第三类——status≥400 报错请求（三道闸：开关 → status →
+		// 采样[B' 豁免仅跳过 4xx 采样] → 限频）。aborted/slow 请求无条件落库、不受采样
+		// 与限频影响（维持现状）；限频超限丢弃落库但 stdout log_budget_dropped 留痕。
+		let persistErrorAllowed = false;
+		if (!aborted && !isSlow && status !== null && status >= 400) {
+			const decision = shouldPersistError({
+				status,
+				requestId,
+				// DEF-94-01：Node 形态（选定键投影不含 REQUEST_LOG_* 三键）必须值级
+				// 回退 process.env；与 OBS-03 meta 端点共用同一读取函数（口径一致）。
+				policy: readErrorLogPolicyWithNodeFallback(c.env as Record<string, unknown> | null),
+				exempt4xxSampling: c.get("errorLogSamplingExempt") === true,
+				nowMs: Date.now(),
+			});
+			if (decision.persist) {
+				persistErrorAllowed = true;
+			} else if (decision.reason === "rate_limited") {
+				emitTraceLog({
+					ts: nowIso,
+					type: "request_trace",
+					event: "log_budget_dropped",
+					requestId,
+					method,
+					path,
+					status,
+					stage: snap.stage,
+				});
+				try {
+					incrementErrorLogCounter("dropped", Date.now());
+				} catch {
+					// 永不影响请求
+				}
+			}
+		}
+
+		if (aborted || isSlow || persistErrorAllowed) {
 			const traceJson = stringifyTraceJson({
 				...(abortedAtMs ? { abortedAtMs: Math.max(0, abortedAtMs - startedAtMs) } : {}),
 				stage: snap.stage,
@@ -192,6 +240,12 @@ export async function requestTraceMiddleware(c: AppContext, next: Next) {
 					path,
 					message: err?.message || String(err),
 				});
+				// EXP-94 NB-2：落库失败观测计数（任何落库类型；fire-and-forget，失败静默）
+				try {
+					incrementErrorLogCounter("persistfail", Date.now());
+				} catch {
+					// 永不影响请求
+				}
 			}
 		}
 	}

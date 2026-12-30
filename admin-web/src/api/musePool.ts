@@ -85,6 +85,8 @@ export interface MuseTaskItem {
   created_at?: number | string | null
   started_at?: number | string | null
   updated_at?: number | string | null
+  /** 排队耗时（秒，一位小数；EXP-92 契约 §5.3，可缺省） */
+  queue_elapsed?: number | null
   elapsed?: number | null
   total_elapsed?: number | null
   error?: string | null

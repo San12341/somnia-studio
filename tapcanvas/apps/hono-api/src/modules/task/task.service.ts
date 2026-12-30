@@ -58,6 +58,7 @@ import { upsertVendorTaskRefWithWarn } from "./task.stored-task-utils";
 import {
 	recordVendorCallForTaskResult,
 	recordVendorCallPayloads,
+	resolveTaskTriggerRequestId,
 } from "./task.vendor-call-utils";
 import {
 	attachBillingSpecKeyToRaw,
@@ -2001,6 +2002,7 @@ async function runTaskViaMusePool(
 						taskKind: req.kind,
 						request: { vendor: MUSE_POOL_VENDOR, request: req, upstreamBody: capturedUpstreamBody },
 						upstreamResponse: { error: callErr?.message ?? String(callErr) },
+						requestId: resolveTaskTriggerRequestId(c),
 						nowIso,
 					}).catch(() => {});
 					upsertVendorCallLogFinal(c.env.DB, {
@@ -2011,6 +2013,7 @@ async function runTaskViaMusePool(
 						status: "failed",
 						errorMessage: callErr?.message ?? null,
 						durationMs: Date.now() - startedAtMs,
+						requestId: resolveTaskTriggerRequestId(c),
 						nowIso,
 					}).catch(() => {});
 					throw callErr;
@@ -2456,10 +2459,23 @@ export async function runGenericTaskForVendor(
 	userId: string,
 	vendor: string,
 	req: TaskRequestDto,
-	options?: { forceTaskId?: string | null },
+	options?: {
+		forceTaskId?: string | null;
+		/**
+		 * EXP-94 改进点 2（api-contract §4 #3）：worker 读回的触发请求 ID（可 null 显式
+		 * 声明无映射）。置位 taskTriggerRequestId 上下文键，使 vendor 行 request_id 仅取
+		 * 合法值——synthetic requestId（async-image:{taskId} 等）不落入取值链；同步流
+		 * 不传本字段，取值链回落到真实请求 context 的 c.get("requestId")。
+		 */
+		triggerRequestId?: string | null;
+	},
 ): Promise<TaskResult> {
 	void vendor;
 	const v = MUSE_POOL_VENDOR;
+	// EXP-94：worker 读回值显式置位（含 null）；同步流（options 未携带）不置位
+	if (options && "triggerRequestId" in options) {
+		c.set("taskTriggerRequestId", options.triggerRequestId ?? null);
+	}
 	setTraceStage(c, "task:run:begin", { vendor: MUSE_POOL_VENDOR, taskKind: req.kind });
 	const progressCtx = extractProgressContext(req, v);
 	const startedAtMs = Date.now();

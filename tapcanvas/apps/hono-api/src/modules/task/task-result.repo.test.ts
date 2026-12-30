@@ -259,3 +259,46 @@ describe("sweepStaleTaskResults", () => {
 		expect(prismaMocks.transaction.user_notifications.upsert).toHaveBeenCalledTimes(1);
 	});
 });
+
+// —— EXP-94 改进点 2：task_statuses 契约行 requestId 一次写入（api-contract §4 #1）——
+
+describe("createTaskResultWithDurableDispatch requestId", () => {
+	it("传入 requestId → task_statuses.create 携带 request_id（worker 读回源）", async () => {
+		prismaMocks.transaction.task_statuses.create.mockResolvedValue(undefined);
+		await createTaskResultWithDurableDispatch(createDbMock(), {
+			result: {
+				userId: "user-1",
+				taskId: "task-req-1",
+				vendor: "muse",
+				kind: "image",
+				status: "queued",
+				result: {},
+				nowIso: "2026-12-30T08:00:00.000Z",
+			},
+			dispatch: { provider: "async_image_dispatch", status: "waiting", data: {} },
+			requestId: "real-request-uuid",
+		});
+		expect(prismaMocks.transaction.task_statuses.create).toHaveBeenCalledWith({
+			data: expect.objectContaining({ request_id: "real-request-uuid" }),
+		});
+	});
+
+	it("未传 requestId（worker/合成 context 注册）→ request_id NULL", async () => {
+		prismaMocks.transaction.task_statuses.create.mockResolvedValue(undefined);
+		await createTaskResultWithDurableDispatch(createDbMock(), {
+			result: {
+				userId: "user-1",
+				taskId: "task-req-2",
+				vendor: "muse",
+				kind: "image",
+				status: "queued",
+				result: {},
+				nowIso: "2026-12-30T08:00:00.000Z",
+			},
+			dispatch: { provider: "async_image_dispatch", status: "waiting", data: {} },
+		});
+		expect(prismaMocks.transaction.task_statuses.create).toHaveBeenCalledWith({
+			data: expect.objectContaining({ request_id: null }),
+		});
+	});
+});

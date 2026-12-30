@@ -146,6 +146,12 @@ export type AppEnv = {
 		// 非空时 resolveBillingTeamId 直接信任并优先返回它 → 分配给谁就扣谁的积分。
 		apiKeyBillingTeamId?: string | null;
 		requestId?: string;
+		// EXP-94 改进点 2：任务触发请求 ID（worker 读回显式置位，含 null 显式声明；
+		// 值进入 vendor_api_call_logs / task_statuses.request_id 时禁止 synthetic 值）
+		taskTriggerRequestId?: string | null;
+		// EXP-94 改进点 1（B' 豁免，EC-94-06）：任务创建上下文请求由同步注册点置位；
+		// 豁免 4xx 采样判定、不豁免限频；worker 请求不置位、不自豁免
+		errorLogSamplingExempt?: boolean;
 		/** Server-injected physical executor identity; never accepted from tool/model args. */
 		activeAsyncContinuationId?: string;
 		activeAsyncContinuationClaimToken?: string;
