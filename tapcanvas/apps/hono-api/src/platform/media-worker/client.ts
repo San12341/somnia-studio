@@ -14,11 +14,29 @@ import type { Metadata } from "@grpc/grpc-js";
 
 import { sanitizeTraceRequestId } from "../trace-id";
 
-type GrpcUnaryCall<Res> = (
-	req: unknown,
-	options: { deadline: Date; metadata?: Metadata },
-	cb: (err: Error | null, res?: Res) => void,
-) => void;
+type GrpcUnaryCallback<Res> = (err: Error | null, res?: Res) => void;
+
+/**
+ * 与 grpc-js 原生 CallOptions 对齐的选项子集。
+ * DEF-95-01 根因注记（G3 判门证据）：grpc-js 原生 CallOptions（client.d.ts）**无
+ * `metadata` 字段**——metadata 是独立位置参数（重载第 2/3 参）。运行时
+ * `checkOptionalUnaryResponseArguments`（client.js）按参数位置解析：三参形态第 2 参
+ * 非 Metadata 实例时返回 `{ metadata: new Metadata(), options: arg1 }`，即全新空
+ * Metadata，对象里的 `metadata` 键被整体丢弃。v1 自定义含 metadata 键的 options
+ * 类型（同名异物）即本缺陷根因，禁止再引入。
+ */
+type GrpcCallOptions = { deadline: Date };
+
+/**
+ * 与 grpc-js 运行时真实重载对齐的 unary 方法签名（位置参数语义）：
+ * metadata 永远是独立位置参数，CallOptions 对象永不携带 metadata 键。
+ */
+type GrpcUnaryCall<Res> = {
+	(req: unknown, callback: GrpcUnaryCallback<Res>): void;
+	(req: unknown, options: GrpcCallOptions, callback: GrpcUnaryCallback<Res>): void;
+	(req: unknown, metadata: Metadata, callback: GrpcUnaryCallback<Res>): void;
+	(req: unknown, metadata: Metadata, options: GrpcCallOptions, callback: GrpcUnaryCallback<Res>): void;
+};
 
 /**
  * EXP-95 api-contract §2.1 M-5：发送端显式透传载体（不用 AsyncLocalStorage）。
@@ -48,12 +66,40 @@ export function buildWorkerMetadata(requestId?: string | null): Metadata | undef
 	return metadata;
 }
 
-/** CallOptions 组装：无 metadata 时不得出现空 `metadata` 键（M-4）。导出仅供 §7 断言组。 */
-export function buildCallOptions(
+/**
+ * CallOptions 组装：仅 deadline。metadata 是独立位置参数（见 GrpcCallOptions
+ * 根因注记），不进 options 对象——「无 ID 不发送」由 invokeGrpcUnary 的两分支
+ * 位置形态表达（M-4：不传 metadata 位置参数，禁止传空 Metadata 实例）。
+ * 导出仅供 §7 断言组。
+ */
+export function buildCallOptions(deadline: Date): GrpcCallOptions {
+	return { deadline };
+}
+
+/**
+ * 统一 gRPC 发起入口（DEF-95-01 修复）：全部调用点必须经此函数，禁止各自拼参
+ * ——调用形态漂移 = metadata 静默丢失（v1 对象形态缺陷的教训）。
+ * - 有 ID：`fn(req, metadata, options, cb)` 四参位置形态（Metadata 实例第 2 位、
+ *   CallOptions 第 3 位，与 grpc-js 运行时解析一一对应）；
+ * - 无 ID / 清洗后为空：`fn(req, options, cb)` 三参形态——**不传 metadata 位置
+ *   参数**（M-4 红线），wire 上无 metadata，与无 ID 现状逐字节一致。
+ * 导出供 §7 断言组（位置参数捕获 + wire 级收头断言，与生产同函数零形态漂移）。
+ */
+export function invokeGrpcUnary<Res>(
+	fn: GrpcUnaryCall<Res>,
+	client: MediaWorkerGrpcClient,
+	req: unknown,
 	deadline: Date,
-	metadata?: Metadata,
-): { deadline: Date; metadata?: Metadata } {
-	return metadata ? { deadline, metadata } : { deadline };
+	requestId: string | null | undefined,
+	cb: GrpcUnaryCallback<Res>,
+): void {
+	const metadata = buildWorkerMetadata(requestId);
+	const options = buildCallOptions(deadline);
+	if (metadata) {
+		fn.call(client, req, metadata, options, cb);
+		return;
+	}
+	fn.call(client, req, options, cb);
 }
 
 type MediaWorkerGrpcClient = {
@@ -215,16 +261,18 @@ export async function extractPosterViaMediaWorker(input: {
 	const client = getClient();
 	if (!client) return null;
 	const deadline = new Date(Date.now() + (input.timeoutMs ?? 60_000));
-	const metadata = buildWorkerMetadata(input.trace?.requestId);
 	return new Promise((resolvePromise) => {
 		try {
-			client.extractPoster(
+			invokeGrpcUnary(
+				client.extractPoster,
+				client,
 				{
 					video: { r2Key: input.videoR2Key },
 					userId: input.userId,
 					maxEdge: input.maxEdge ?? 0,
 				},
-				buildCallOptions(deadline, metadata),
+				deadline,
+				input.trace?.requestId,
 				(err, res) => {
 					if (err || !res?.posterKey || !res?.posterUrl) {
 						if (err) {
@@ -265,10 +313,9 @@ function callWorker<Res>(
 	const fn = client[method] as GrpcUnaryCall<Res> | undefined;
 	if (typeof fn !== "function") return Promise.resolve(null);
 	const deadline = new Date(Date.now() + timeoutMs);
-	const metadata = buildWorkerMetadata(trace?.requestId);
 	return new Promise((resolvePromise) => {
 		try {
-			fn.call(client, req, buildCallOptions(deadline, metadata), (err, res) => {
+			invokeGrpcUnary(fn, client, req, deadline, trace?.requestId, (err, res) => {
 				if (err || !res) {
 					if (err) {
 						console.warn(
@@ -314,10 +361,9 @@ function callWorkerStrict<Res>(
 		return Promise.reject(new Error(`media-worker 未实现 ${label} RPC`));
 	}
 	const deadline = new Date(Date.now() + timeoutMs);
-	const metadata = buildWorkerMetadata(trace?.requestId);
 	return new Promise((resolvePromise, rejectPromise) => {
 		try {
-			fn.call(client, req, buildCallOptions(deadline, metadata), (error, response) => {
+			invokeGrpcUnary(fn, client, req, deadline, trace?.requestId, (error, response) => {
 				if (error) {
 					rejectPromise(new Error(`media-worker ${label} RPC 失败：${error.message}`));
 					return;
@@ -582,10 +628,9 @@ export async function probeMediaViaMediaWorker(input: {
 			: null;
 	if (!source) return null;
 	const deadline = new Date(Date.now() + resolveMediaProbeTimeoutMs(input.timeoutMs));
-	const metadata = buildWorkerMetadata(input.trace?.requestId);
 	return new Promise((resolvePromise) => {
 		try {
-			client.probeMedia({ source }, buildCallOptions(deadline, metadata), (err, res) => {
+			invokeGrpcUnary(client.probeMedia, client, { source }, deadline, input.trace?.requestId, (err, res) => {
 				if (err || !res) {
 					if (err) {
 						console.warn("[media-worker] probeMedia rpc failed", err.message);
