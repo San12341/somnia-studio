@@ -2,8 +2,8 @@ import type { Next } from "hono";
 import type { AppContext } from "../types";
 import { appendTraceEvent, ensureRequestId, getTraceSnapshot, initTrace } from "../trace";
 import { insertApiRequestLog, stringifyTraceJson } from "../modules/observability/request-logs.repo";
+import { incrementRequestMetrics, resolveSlowThresholdMs } from "../modules/observability/request-metrics";
 
-const DEFAULT_SLOW_MS = 30_000;
 const DEFAULT_HEARTBEATS_MS = [30_000, 120_000, 600_000, 1_800_000];
 
 function parseNumberEnv(raw: unknown): number | null {
@@ -13,9 +13,9 @@ function parseNumberEnv(raw: unknown): number | null {
 }
 
 function getSlowThresholdMs(c: AppContext): number {
-	const raw = parseNumberEnv((c.env as any).REQUEST_TRACE_SLOW_MS);
-	if (typeof raw === "number" && raw > 0) return raw;
-	return DEFAULT_SLOW_MS;
+	// EXP-92 D2：阈值解析切至共享 helper，与 OBS-02 读取端同源防漂移；
+	// Node 运行时 c.env 只拷贝选定 key，显式注入缺失时回退 process.env。
+	return resolveSlowThresholdMs((c.env as Record<string, unknown>)?.REQUEST_TRACE_SLOW_MS);
 }
 
 function getHeartbeatThresholdsMs(c: AppContext): number[] {
@@ -157,6 +157,14 @@ export async function requestTraceMiddleware(c: AppContext, next: Next) {
 			userId: typeof userId === "string" ? userId : null,
 			apiKeyId: typeof apiKeyId === "string" ? apiKeyId : null,
 		});
+
+		// EXP-92 OP-3：Redis 分钟桶指标写入（fire-and-forget，桶按请求开始分钟归属，
+		// 跨分钟请求不拆分）。同步函数无 await；Redis 未配置/写失败静默丢弃（R1）。
+		try {
+			incrementRequestMetrics({ startedAtMs, status, aborted, isSlow });
+		} catch {
+			// 永不影响请求
+		}
 
 		// Persist detailed trace to DB only for slow or aborted requests (write budget)
 		if (aborted || isSlow) {

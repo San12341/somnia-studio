@@ -23,6 +23,28 @@
   --text-secondary: #475569;
   --text-muted: #94a3b8;
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 1px rgba(15, 23, 42, 0.02);
+
+  /* 观测域语义色（EXP-92 · ui-design.html v6 固化，含断链区块与「已关联」行注册 token） */
+  --obs-degraded: #d97706;
+  --obs-degraded-bg: #fef3c7;
+  --obs-timeout: #ea580c;
+  --obs-timeout-bg: #ffedd5;
+  --obs-abort: #7c3aed;
+  --obs-abort-bg: #ede9fe;
+  --obs-unknown: #64748b;
+  --obs-unknown-bg: #f1f5f9;
+  --obs-boundary-bg: #eff6ff;
+  --obs-boundary-border: #bfdbfe;
+  --obs-assoc-bg: #f0fdf4;
+  --obs-assoc-border: #bbf7d0;
+  --method-get: #0ea5e9;
+  --method-get-bg: #e0f2fe;
+  --method-post: #2563eb;
+  --method-post-bg: #dbeafe;
+  --method-put: #d97706;
+  --method-put-bg: #fef3c7;
+  --method-del: #ef4444;
+  --method-del-bg: #fee2e2;
 }
 
 * {
