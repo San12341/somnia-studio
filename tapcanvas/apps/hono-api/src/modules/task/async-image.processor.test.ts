@@ -347,3 +347,64 @@ describe("async image worker trigger-request readback", () => {
 		expect(taskResultMocks.upsertTaskResult).toHaveBeenCalled();
 	});
 });
+
+describe("EXP-95 originRequestId propagation (api-contract §4.2 C-1 / §7)", () => {
+	function succeededProviderResult() {
+		return TaskResultSchema.parse({
+			id: "task-1",
+			kind: "text_to_image",
+			status: "succeeded",
+			assets: [{ type: "image", url: "https://assets.example/x.png" }],
+			raw: {},
+		});
+	}
+
+	function stubClaimedTask() {
+		taskResultMocks.getTaskResultByTaskId.mockResolvedValue({
+			user_id: "user-1",
+			task_id: "task-1",
+			vendor: "muse",
+			kind: "text_to_image",
+			status: "queued",
+			result: JSON.stringify({
+				id: "task-1",
+				kind: "text_to_image",
+				status: "queued",
+				assets: [],
+				raw: {},
+			}),
+			created_at: "2026-12-30T08:00:00.000Z",
+			updated_at: "2026-12-30T08:00:00.000Z",
+			completed_at: null,
+		});
+		taskServiceMocks.runGenericTaskForVendor.mockResolvedValue(succeededProviderResult());
+	}
+
+	it("payload 带原始 originRequestId → 合成 context 取原值（原始 ID 优先）", async () => {
+		stubClaimedTask();
+
+		await processAsyncImageTask(workerEnv(), queueJob({ originRequestId: "req-http-42" }));
+
+		const c = taskServiceMocks.runGenericTaskForVendor.mock.calls[0]?.[0];
+		expect(c.get("requestId")).toBe("req-http-42");
+	});
+
+	it("无 originRequestId（旧 payload v1 形态重放）→ 回退合成 ID async-image-<taskId>（`-` 形态，OP-5），不报错", async () => {
+		stubClaimedTask();
+
+		await processAsyncImageTask(workerEnv(), queueJob());
+
+		const c = taskServiceMocks.runGenericTaskForVendor.mock.calls[0]?.[0];
+		expect(c.get("requestId")).toBe("async-image-task-1");
+		expect(c.get("requestId")).not.toContain(":");
+	});
+
+	it("originRequestId 全白名单外字符 → §1.3 清洗后为空回退合成 ID（接收端降级）", async () => {
+		stubClaimedTask();
+
+		await processAsyncImageTask(workerEnv(), queueJob({ originRequestId: ":://::" }));
+
+		const c = taskServiceMocks.runGenericTaskForVendor.mock.calls[0]?.[0];
+		expect(c.get("requestId")).toBe("async-image-task-1");
+	});
+});

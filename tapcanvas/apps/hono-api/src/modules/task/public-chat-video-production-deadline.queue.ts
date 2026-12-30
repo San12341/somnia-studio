@@ -13,6 +13,12 @@ export type PublicChatVideoProductionDeadlineJob = Readonly<{
 	deadlineAt: string;
 	userIntentContract?: Record<string, unknown>;
 	durableTaskReferences?: readonly DurableTaskReferenceV1[];
+	/**
+	 * EXP-95 P-4（api-contract §4.1）：HTTP 请求域原始 requestId（传播面）。
+	 * 入队点在流式回合内时按 P-2 取值方式填充（c.get("requestId") 冻结）；
+	 * 当前仓内 enqueue 调用方暂缺，字段先行可选定义，旧消息缺失时消费侧降级。
+	 */
+	originRequestId?: string;
 }>;
 
 let queue: Queue<PublicChatVideoProductionDeadlineJob> | null = null;

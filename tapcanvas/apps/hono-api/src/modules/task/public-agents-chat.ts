@@ -4,6 +4,7 @@ import { streamSSE } from "hono/streaming";
 import { AppError } from "../../middleware/error";
 import { normalizeRetrievalContextV1 } from "../execution/execution.retrieval-context";
 import type { AppContext } from "../../types";
+import { sanitizeTraceRequestId } from "../../platform/trace-id";
 import { cancelWorkflowExecutionsOwnedByChatTurn } from "../execution/execution.cancel-service";
 import {
 	buildAgentsChatResponseFromTaskResult,
@@ -1885,9 +1886,17 @@ async function registerPhysicalContinuation(input: {
 	}
 	const createdAt = new Date().toISOString();
 	const continuationStage = (input.parentContinuation?.stage ?? 0) + 1;
+	// EXP-95 P-2（api-contract §4.1）：HTTP 请求域 originRequestId 冻结（最小单一
+	// 填充点=continuation 工厂）。工厂 c 持有请求作用域 ID 时冻结；续跑/恢复语境
+	// c 无 HTTP ID 时从 parent 继承，保持链式传播；两者皆无则字段缺席（D7 降级）。
+	const originRequestId =
+		sanitizeTraceRequestId(input.c.get("requestId")) ||
+		sanitizeTraceRequestId(input.parentContinuation?.originRequestId) ||
+		undefined;
 	const continuation: AsyncAgentContinuation = {
 		id: continuationId,
 		rootRequestId: requestId,
+		...(originRequestId ? { originRequestId } : {}),
 		stage: continuationStage,
 		resumeTrigger: noProgressWindow.exhausted ? "replan" : "physical_budget",
 		parentContinuationId: input.parentContinuation?.id ?? null,
@@ -2110,6 +2119,15 @@ async function registerPendingAsyncContinuation(input: {
 	const continuation: AsyncAgentContinuation = {
 		id: continuationId,
 		rootRequestId: requestId,
+		// EXP-95 P-2：dependency 工厂同款冻结/继承（api-contract §4.1）。
+		...(sanitizeTraceRequestId(input.c.get("requestId")) ||
+			sanitizeTraceRequestId(input.parentContinuation?.originRequestId)
+			? {
+					originRequestId:
+						sanitizeTraceRequestId(input.c.get("requestId")) ||
+						sanitizeTraceRequestId(input.parentContinuation?.originRequestId),
+				}
+			: {}),
 		stage: (input.parentContinuation?.stage ?? 0) + 1,
 		resumeTrigger: "dependency",
 		parentContinuationId: input.parentContinuation?.id ?? null,

@@ -142,7 +142,9 @@ type sourceMeta struct {
 	yuv         *concat.YuvStats
 }
 
-func (s *MediaServer) ConcatVideos(ctx context.Context, req *tapmediav1.ConcatVideosRequest) (*tapmediav1.ConcatVideosResponse, error) {
+func (s *MediaServer) ConcatVideos(ctx context.Context, req *tapmediav1.ConcatVideosRequest) (resp *tapmediav1.ConcatVideosResponse, err error) {
+	trace := beginWorkerRPC(ctx, "ConcatVideos")
+	defer func() { trace.finish(workerRPCErrSummary(err)) }()
 	store, err := s.requireStore()
 	if err != nil {
 		return nil, err
@@ -491,7 +493,9 @@ func clampVolume(v *float64, fallback, max float64) float64 {
 	return n
 }
 
-func (s *MediaServer) MuxAudio(ctx context.Context, req *tapmediav1.MuxAudioRequest) (*tapmediav1.MuxAudioResponse, error) {
+func (s *MediaServer) MuxAudio(ctx context.Context, req *tapmediav1.MuxAudioRequest) (resp *tapmediav1.MuxAudioResponse, err error) {
+	trace := beginWorkerRPC(ctx, "MuxAudio")
+	defer func() { trace.finish(workerRPCErrSummary(err)) }()
 	store, err := s.requireStore()
 	if err != nil {
 		return nil, err
@@ -574,7 +578,7 @@ func (s *MediaServer) MuxAudio(ctx context.Context, req *tapmediav1.MuxAudioRequ
 	if err := store.UploadFile(ctx, key, outFile, "video/mp4", immutableCache); err != nil {
 		return nil, status.Errorf(codes.Internal, "upload mux output: %v", err)
 	}
-	resp := &tapmediav1.MuxAudioResponse{
+	resp = &tapmediav1.MuxAudioResponse{
 		Key:   key,
 		Url:   store.PublicURL(key),
 		Bytes: stat.Size(),
@@ -588,7 +592,9 @@ func (s *MediaServer) MuxAudio(ctx context.Context, req *tapmediav1.MuxAudioRequ
 
 // ── ExtractLastFrame / ExtractFramesAt ───────────────────────────────────
 
-func (s *MediaServer) ExtractLastFrame(ctx context.Context, req *tapmediav1.ExtractLastFrameRequest) (*tapmediav1.ExtractLastFrameResponse, error) {
+func (s *MediaServer) ExtractLastFrame(ctx context.Context, req *tapmediav1.ExtractLastFrameRequest) (resp *tapmediav1.ExtractLastFrameResponse, err error) {
+	trace := beginWorkerRPC(ctx, "ExtractLastFrame")
+	defer func() { trace.finish(workerRPCErrSummary(err)) }()
 	store, err := s.requireStore()
 	if err != nil {
 		return nil, err
@@ -620,7 +626,9 @@ func (s *MediaServer) ExtractLastFrame(ctx context.Context, req *tapmediav1.Extr
 	return &tapmediav1.ExtractLastFrameResponse{FrameKey: key, FrameUrl: store.PublicURL(key)}, nil
 }
 
-func (s *MediaServer) ExtractFramesAt(ctx context.Context, req *tapmediav1.ExtractFramesAtRequest) (*tapmediav1.ExtractFramesAtResponse, error) {
+func (s *MediaServer) ExtractFramesAt(ctx context.Context, req *tapmediav1.ExtractFramesAtRequest) (resp *tapmediav1.ExtractFramesAtResponse, err error) {
+	trace := beginWorkerRPC(ctx, "ExtractFramesAt")
+	defer func() { trace.finish(workerRPCErrSummary(err)) }()
 	store, err := s.requireStore()
 	if err != nil {
 		return nil, err
@@ -680,7 +688,9 @@ func (s *MediaServer) ExtractFramesAt(ctx context.Context, req *tapmediav1.Extra
 
 // ── SplitVideo / TranscodeProxy ──────────────────────────────────────────
 
-func (s *MediaServer) SplitVideo(ctx context.Context, req *tapmediav1.SplitVideoRequest) (*tapmediav1.SplitVideoResponse, error) {
+func (s *MediaServer) SplitVideo(ctx context.Context, req *tapmediav1.SplitVideoRequest) (resp *tapmediav1.SplitVideoResponse, err error) {
+	trace := beginWorkerRPC(ctx, "SplitVideo")
+	defer func() { trace.finish(workerRPCErrSummary(err)) }()
 	store, err := s.requireStore()
 	if err != nil {
 		return nil, err
@@ -732,7 +742,9 @@ func (s *MediaServer) SplitVideo(ctx context.Context, req *tapmediav1.SplitVideo
 	return &tapmediav1.SplitVideoResponse{Segments: out}, nil
 }
 
-func (s *MediaServer) TranscodeProxy(ctx context.Context, req *tapmediav1.TranscodeProxyRequest) (*tapmediav1.TranscodeProxyResponse, error) {
+func (s *MediaServer) TranscodeProxy(ctx context.Context, req *tapmediav1.TranscodeProxyRequest) (resp *tapmediav1.TranscodeProxyResponse, err error) {
+	trace := beginWorkerRPC(ctx, "TranscodeProxy")
+	defer func() { trace.finish(workerRPCErrSummary(err)) }()
 	store, err := s.requireStore()
 	if err != nil {
 		return nil, err

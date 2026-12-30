@@ -388,6 +388,9 @@ function buildResponse(input: {
         model: input.request.model,
         sessionId: input.result.sessionId,
         requiredSkills: input.request.requiredSkills,
+        // EXP-95 A-4（api-contract §3.2）：回程字段——hono-api 侧 agents observability
+        // span build 自动获得回程关联，不改其逻辑。
+        ...(input.request.requestId ? { requestId: input.request.requestId } : {}),
         ...deliveryClosure.runtime,
       },
       toolCalls: input.tools,

@@ -571,7 +571,11 @@ export async function handleAgentsLlmVideoUnderstand(
 	let transport: VideoUnderstandingTransport;
 	let modelInputUrl: string;
 	try {
-		const proxy = await transcodeProxyViaMediaWorkerStrict({ videoUrl });
+		// EXP-95 T1 透传（api-contract §2.1 D2-3）：HTTP 请求作用域 ID 进 gRPC metadata。
+		const proxy = await transcodeProxyViaMediaWorkerStrict({
+			videoUrl,
+			trace: { requestId: c.get("requestId") },
+		});
 		const mediaProbe = await probeMediaViaMediaWorker({ videoR2Key: proxy.key });
 		const durationSeconds = Number(mediaProbe?.durationSeconds ?? 0);
 		if (!mediaProbe || !Number.isFinite(durationSeconds) || durationSeconds <= 0) {

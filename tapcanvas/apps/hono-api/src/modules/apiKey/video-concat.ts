@@ -352,6 +352,8 @@ export async function muxAudioOntoVideo(
 		originalVolume,
 		audioVolume,
 		userId,
+		// EXP-95 T1 透传（api-contract §2.1 D2-3）。
+		trace: { requestId: c.get("requestId") },
 	});
 	if (viaWorker) {
 		return {
@@ -543,6 +545,8 @@ export async function concatVideosFromUrls(
 		targetAspect,
 		xfadeSeconds: policy.xfadeSeconds,
 		colorMatch: policy.colorMatch,
+		// EXP-95 T1 透传（api-contract §2.1 D2-3）。
+		trace: { requestId: c.get("requestId") },
 	});
 	if (viaWorker) {
 		return {

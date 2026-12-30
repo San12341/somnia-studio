@@ -8,11 +8,53 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
+// EXP-95 api-contract §2.1 M-1：type-only 引入（编译期擦除，运行时零新增依赖——
+// grpc-js 已是本文件既有惰性 require 依赖）。
+import type { Metadata } from "@grpc/grpc-js";
+
+import { sanitizeTraceRequestId } from "../trace-id";
+
 type GrpcUnaryCall<Res> = (
 	req: unknown,
-	options: { deadline: Date },
+	options: { deadline: Date; metadata?: Metadata },
 	cb: (err: Error | null, res?: Res) => void,
 ) => void;
+
+/**
+ * EXP-95 api-contract §2.1 M-5：发送端显式透传载体（不用 AsyncLocalStorage）。
+ * 9 个业务公开函数以可选尾参携带；未透传调用点自动无 metadata（M-6，不报错不阻断）。
+ */
+export type MediaWorkerTraceContext = {
+	requestId?: string | null;
+};
+
+/**
+ * EXP-95 api-contract §2.1：gRPC metadata 构造（M-1~M-4 契约定死实现）。
+ * - M-2 值语义：单值 string（经 §1.3 清洗：trim → 白名单剔除 → 128 截断）；
+ *   禁止 binary 双值形态（无 `-bin` 后缀键、无 Buffer 值）。
+ * - M-4：无 ID / 清洗后为空 → 返回 undefined，调用方 CallOptions **不出现空
+ *   `metadata` 键**（与无 ID 现状逐字节一致）。
+ * 导出仅供 §7 断言组（client.test.ts）使用。
+ */
+export function buildWorkerMetadata(requestId?: string | null): Metadata | undefined {
+	const id = sanitizeTraceRequestId(requestId);
+	if (!id) return undefined;
+	// type-only import 编译期擦除——运行时经既有惰性 require 取 Metadata 构造器
+	// （@grpc/grpc-js 运行时依赖已由 getClient 既有 require 声明，零新增依赖）。
+	// 注意：grpc-js 的 Metadata.set() 返回 void（非链式）——契约 §2.1 参考代码
+	// 的 `new Metadata().set(...)` 链式形态不可用，M-3 单值覆盖语义不变。
+	const metadata = new (require("@grpc/grpc-js") as typeof import("@grpc/grpc-js")).Metadata();
+	metadata.set("x-request-id", id);
+	return metadata;
+}
+
+/** CallOptions 组装：无 metadata 时不得出现空 `metadata` 键（M-4）。导出仅供 §7 断言组。 */
+export function buildCallOptions(
+	deadline: Date,
+	metadata?: Metadata,
+): { deadline: Date; metadata?: Metadata } {
+	return metadata ? { deadline, metadata } : { deadline };
+}
 
 type MediaWorkerGrpcClient = {
 	waitForReady?: unknown;
@@ -168,10 +210,12 @@ export async function extractPosterViaMediaWorker(input: {
 	userId: string;
 	maxEdge?: number;
 	timeoutMs?: number;
+	trace?: MediaWorkerTraceContext;
 }): Promise<ExtractPosterResult | null> {
 	const client = getClient();
 	if (!client) return null;
 	const deadline = new Date(Date.now() + (input.timeoutMs ?? 60_000));
+	const metadata = buildWorkerMetadata(input.trace?.requestId);
 	return new Promise((resolvePromise) => {
 		try {
 			client.extractPoster(
@@ -180,7 +224,7 @@ export async function extractPosterViaMediaWorker(input: {
 					userId: input.userId,
 					maxEdge: input.maxEdge ?? 0,
 				},
-				{ deadline },
+				buildCallOptions(deadline, metadata),
 				(err, res) => {
 					if (err || !res?.posterKey || !res?.posterUrl) {
 						if (err) {
@@ -214,15 +258,17 @@ function callWorker<Res>(
 	req: unknown,
 	timeoutMs: number,
 	label: string,
+	trace?: MediaWorkerTraceContext,
 ): Promise<Res | null> {
 	const client = getClient();
 	if (!client) return Promise.resolve(null);
 	const fn = client[method] as GrpcUnaryCall<Res> | undefined;
 	if (typeof fn !== "function") return Promise.resolve(null);
 	const deadline = new Date(Date.now() + timeoutMs);
+	const metadata = buildWorkerMetadata(trace?.requestId);
 	return new Promise((resolvePromise) => {
 		try {
-			fn.call(client, req, { deadline }, (err, res) => {
+			fn.call(client, req, buildCallOptions(deadline, metadata), (err, res) => {
 				if (err || !res) {
 					if (err) {
 						console.warn(
@@ -254,6 +300,7 @@ function callWorkerStrict<Res>(
 	req: unknown,
 	timeoutMs: number,
 	label: string,
+	trace?: MediaWorkerTraceContext,
 ): Promise<Res> {
 	if (!resolveMediaWorkerAddr()) {
 		return Promise.reject(new Error(`MEDIA_WORKER_GRPC_ADDR 未配置，无法执行 ${label}`));
@@ -267,9 +314,10 @@ function callWorkerStrict<Res>(
 		return Promise.reject(new Error(`media-worker 未实现 ${label} RPC`));
 	}
 	const deadline = new Date(Date.now() + timeoutMs);
+	const metadata = buildWorkerMetadata(trace?.requestId);
 	return new Promise((resolvePromise, rejectPromise) => {
 		try {
-			fn.call(client, req, { deadline }, (error, response) => {
+			fn.call(client, req, buildCallOptions(deadline, metadata), (error, response) => {
 				if (error) {
 					rejectPromise(new Error(`media-worker ${label} RPC 失败：${error.message}`));
 					return;
@@ -299,6 +347,7 @@ export async function concatVideosViaMediaWorker(input: {
 	xfadeSeconds: number;
 	colorMatch: boolean;
 	timeoutMs?: number;
+	trace?: MediaWorkerTraceContext;
 }): Promise<{ key: string; url: string; bytes: number; clipCount: number } | null> {
 	// Concat is a paid-workflow finishing boundary, not an optional acceleration.
 	// Preserve the exact RPC failure so the execution lifecycle can checkpoint it
@@ -320,6 +369,7 @@ export async function concatVideosViaMediaWorker(input: {
 		// 长任务：下载+单pass重编码可达分钟级；给到 ffmpeg 硬超时(15min)+下载余量。
 		input.timeoutMs ?? 30 * 60_000,
 		"concatVideos",
+		input.trace,
 	);
 	if (!res?.key || !res?.url) return null;
 	return {
@@ -339,6 +389,7 @@ export async function muxAudioViaMediaWorker(input: {
 	audioVolume?: number;
 	userId: string;
 	timeoutMs?: number;
+	trace?: MediaWorkerTraceContext;
 }): Promise<{ key: string; url: string; bytes: number; durationSec: number | null } | null> {
 	const res = await callWorker<MuxAudioWorkerResult>(
 		"muxAudio",
@@ -354,6 +405,7 @@ export async function muxAudioViaMediaWorker(input: {
 		},
 		input.timeoutMs ?? 10 * 60_000,
 		"muxAudio",
+		input.trace,
 	);
 	if (!res?.key || !res?.url) return null;
 	return {
@@ -371,12 +423,14 @@ export async function muxAudioViaMediaWorker(input: {
 export async function extractLastFrameViaMediaWorker(input: {
 	videoUrl: string;
 	timeoutMs?: number;
+	trace?: MediaWorkerTraceContext;
 }): Promise<{ frameKey: string; frameUrl: string } | null> {
 	const res = await callWorker<{ frameKey?: string; frameUrl?: string }>(
 		"extractLastFrame",
 		{ video: { url: input.videoUrl } },
 		input.timeoutMs ?? 5 * 60_000,
 		"extractLastFrame",
+		input.trace,
 	);
 	if (!res?.frameKey || !res?.frameUrl) return null;
 	return { frameKey: res.frameKey, frameUrl: res.frameUrl };
@@ -387,6 +441,7 @@ export async function extractFramesAtViaMediaWorker(input: {
 	videoUrl: string;
 	timesSec: number[];
 	timeoutMs?: number;
+	trace?: MediaWorkerTraceContext;
 }): Promise<Array<{
 	time: number;
 	url: string;
@@ -398,6 +453,7 @@ export async function extractFramesAtViaMediaWorker(input: {
 		{ video: { url: input.videoUrl }, timesSec: input.timesSec },
 		input.timeoutMs ?? 10 * 60_000,
 		"extractFramesAt",
+		input.trace,
 	);
 	const frames = res?.frames;
 	if (!Array.isArray(frames) || frames.length !== input.timesSec.length) return null;
@@ -419,6 +475,7 @@ export async function splitVideoViaMediaWorker(input: {
 	videoUrl: string;
 	segments: Array<{ index: number; startSec: number; endSec: number }>;
 	timeoutMs?: number;
+	trace?: MediaWorkerTraceContext;
 }): Promise<Array<{
 	index: number;
 	startSec: number;
@@ -430,6 +487,7 @@ export async function splitVideoViaMediaWorker(input: {
 		{ video: { url: input.videoUrl }, segments: input.segments },
 		input.timeoutMs ?? 15 * 60_000,
 		"splitVideo",
+		input.trace,
 	);
 	const segments = res?.segments;
 	if (!Array.isArray(segments) || segments.length !== input.segments.length) return null;
@@ -450,12 +508,14 @@ export async function splitVideoViaMediaWorker(input: {
 export async function transcodeProxyViaMediaWorker(input: {
 	videoUrl: string;
 	timeoutMs?: number;
+	trace?: MediaWorkerTraceContext;
 }): Promise<{ url: string; sizeBytes: number } | null> {
 	const res = await callWorker<{ key?: string; url?: string; sizeBytes?: number | string }>(
 		"transcodeProxy",
 		{ video: { url: input.videoUrl } },
 		input.timeoutMs ?? 15 * 60_000,
 		"transcodeProxy",
+		input.trace,
 	);
 	if (!res?.url) return null;
 	return { url: res.url, sizeBytes: Number(res.sizeBytes ?? 0) };
@@ -465,6 +525,7 @@ export async function transcodeProxyViaMediaWorker(input: {
 export async function transcodeProxyViaMediaWorkerStrict(input: {
 	videoUrl: string;
 	timeoutMs?: number;
+	trace?: MediaWorkerTraceContext;
 }): Promise<{ key: string; url: string; sizeBytes: number }> {
 	const response = await callWorkerStrict<{
 		key?: string;
@@ -475,6 +536,7 @@ export async function transcodeProxyViaMediaWorkerStrict(input: {
 		{ video: { url: input.videoUrl } },
 		input.timeoutMs ?? 15 * 60_000,
 		"transcodeProxy",
+		input.trace,
 	);
 	const key = typeof response.key === "string" ? response.key.trim() : "";
 	const url = typeof response.url === "string" ? response.url.trim() : "";
@@ -509,6 +571,7 @@ export async function probeMediaViaMediaWorker(input: {
 	videoR2Key?: string;
 	url?: string;
 	timeoutMs?: number;
+	trace?: MediaWorkerTraceContext;
 }): Promise<ProbeMediaResult | null> {
 	const client = getClient();
 	if (!client) return null;
@@ -519,9 +582,10 @@ export async function probeMediaViaMediaWorker(input: {
 			: null;
 	if (!source) return null;
 	const deadline = new Date(Date.now() + resolveMediaProbeTimeoutMs(input.timeoutMs));
+	const metadata = buildWorkerMetadata(input.trace?.requestId);
 	return new Promise((resolvePromise) => {
 		try {
-			client.probeMedia({ source }, { deadline }, (err, res) => {
+			client.probeMedia({ source }, buildCallOptions(deadline, metadata), (err, res) => {
 				if (err || !res) {
 					if (err) {
 						console.warn("[media-worker] probeMedia rpc failed", err.message);

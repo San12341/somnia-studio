@@ -2050,6 +2050,13 @@ export async function runPublicTask(
 			apiKeyBillingTeamId: optionalContextString(c.get("apiKeyBillingTeamId")),
 			apiKeyId: optionalContextString(c.get("apiKeyId")),
 			enqueuedAt: asyncNowIso,
+			// EXP-95 P-1（api-contract §4.1）：payload 传播域填请求作用域原始 ID
+			// （requestTrace 已 ensure）；与下方 EXP-94 triggerRequestId 同源同一
+			// HTTP requestId，落库面/传播面两通道独立（契约 §1.2）。重派路径
+			// processor :347 原值透传（contract.job 原样再入队）。
+			...(optionalContextString(c.get("requestId"))
+				? { originRequestId: optionalContextString(c.get("requestId")) as string }
+				: {}),
 		};
 		// EXP-94 改进点 2（api-contract §4 #1）：同步注册点（真实请求 context）取
 		// requestId 传入，写入 task_statuses 契约行（worker 读回源）。

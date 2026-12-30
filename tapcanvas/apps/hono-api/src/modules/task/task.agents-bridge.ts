@@ -14,6 +14,7 @@ import { AppError } from "../../middleware/error";
 import { normalizeRetrievalContextV1 } from "../execution/execution.retrieval-context";
 import type { AppContext } from "../../types";
 import { appendTraceEvent } from "../../trace";
+import { sanitizeTraceRequestId } from "../../platform/trace-id";
 import type {
 	AgentCanonicalPersistenceHealthV1,
 	AgentCompletionTraceV1,
@@ -7815,6 +7816,8 @@ async function reconcileAgentsBridgeAdmission(input: Readonly<{
 	userId: string;
 	sessionId: string;
 	publicTurnId: string;
+	/** EXP-95 H-3（api-contract §3.1）：由调用方（HTTP 请求作用域）显式传入；无 HTTP 上下文路径不发送（D7 降级）。 */
+	requestId?: string | null;
 }>): Promise<AgentsBridgeAdmissionReconciliation> {
 	if (!input.sessionId) {
 		return classifyAgentsBridgeAdmissionStatus({
@@ -7835,6 +7838,10 @@ async function reconcileAgentsBridgeAdmission(input: Readonly<{
 					sessionId: input.sessionId,
 				}),
 				...(input.token ? { Authorization: `Bearer ${input.token}` } : {}),
+				// EXP-95 H-3：值经 §1.3 清洗；无 HTTP 上下文的调用路径不发送。
+				...(sanitizeTraceRequestId(input.requestId)
+					? { "x-request-id": sanitizeTraceRequestId(input.requestId) }
+					: {}),
 			},
 			body: JSON.stringify({ userId: input.userId, sessionId: input.sessionId }),
 			signal: controller.signal,
@@ -8034,6 +8041,10 @@ export async function enqueueAgentsBridgeMessage(
 		});
 	}
 	const token = readAgentsBridgeToken(c);
+	// EXP-95 H-1（api-contract §3.1）：请求作用域 requestId 经出站头传播到 agents-cli。
+	// 取现有作用域值（requestTrace 中间件已 ensure），不新增 ensureRequestId import；
+	// 经 §1.3 清洗，空则不发送（与现状逐字节一致）。
+	const bridgeRequestId = sanitizeTraceRequestId(c.get("requestId"));
 	const response = await fetch(`${baseUrl}/chat`, {
 		method: "POST",
 		headers: {
@@ -8043,6 +8054,7 @@ export async function enqueueAgentsBridgeMessage(
 				sessionId: input.sessionId,
 			}),
 			...(token ? { Authorization: `Bearer ${token}` } : {}),
+			...(bridgeRequestId ? { "x-request-id": bridgeRequestId } : {}),
 		},
 		body: JSON.stringify({
 			userId: effectiveUserId,
@@ -9418,6 +9430,11 @@ export async function runAgentsBridgeChatTask(
 						sessionId: sessionKey,
 					}),
 					traceparent: agentTraceContext.traceparent,
+					// EXP-95 H-2（api-contract §3.1）：流式路径作用域 requestId（:8284，
+					// 含 request_<uuid> 兜底合成）经出站头传播；§1.3 清洗，空则不发送。
+					...(sanitizeTraceRequestId(requestId)
+						? { "x-request-id": sanitizeTraceRequestId(requestId) }
+						: {}),
 					...(token ? { Authorization: `Bearer ${token}` } : {}),
 				},
 				body: JSON.stringify({
@@ -9673,6 +9690,7 @@ export async function runAgentsBridgeChatTask(
 						userId: effectiveUserId,
 						sessionId: sessionKey,
 						publicTurnId: reconciliationPublicTurnId,
+						requestId,
 					});
 					if (debugLogEnabled) {
 						console.warn(

@@ -155,6 +155,13 @@ export type AsyncAgentContinuation = {
 	id: string;
 	/** Root public execution trace; new continuations always persist this identity. */
 	rootRequestId?: string;
+	/**
+	 * EXP-95 P-2（api-contract §4.1）：HTTP 请求域原始 requestId（传播面），冻结自
+	 * 构造时的请求作用域。与 `rootRequestId`（publicTurnId 域，`:410` 断言
+	 * `public-chat-turn:` 前缀）并存：两域不同名不同义（契约 §4.1 P-2）。
+	 * 可选字段：旧 payload 缺失时消费侧降级，不报错（§4.3 D7）。
+	 */
+	originRequestId?: string;
 	stage: number;
 	/** Persisted origin of this continuation; never infer it from dependency IDs. */
 	resumeTrigger: "physical_budget" | "replan" | "dependency";

@@ -95,6 +95,8 @@ export async function splitVideoUrlToSegments(input: {
   // 失败回退本地 ffmpeg（下方原实现）。
   const viaWorker = await splitVideoViaMediaWorker({
     videoUrl: input.sourceUrl,
+    // EXP-95 T1 透传（api-contract §2.1 D2-3）。
+    trace: { requestId: input.c.get("requestId") },
     segments: plan.map((seg) => ({
       index: seg.index,
       startSec: seg.startSec,
@@ -172,7 +174,11 @@ export async function transcodeToUnderstandingProxy(input: {
     });
   }
   // 优先走 media-worker(Go)；失败回退本地 ffmpeg（下方原实现）。
-  const viaWorker = await transcodeProxyViaMediaWorker({ videoUrl: input.sourceUrl });
+  const viaWorker = await transcodeProxyViaMediaWorker({
+    videoUrl: input.sourceUrl,
+    // EXP-95 T1 透传（api-contract §2.1 D2-3）。
+    trace: { requestId: input.c.get("requestId") },
+  });
   if (viaWorker) {
     return viaWorker;
   }

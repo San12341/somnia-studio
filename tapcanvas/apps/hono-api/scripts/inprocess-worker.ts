@@ -36,6 +36,7 @@ import type {
   ContinuationSettlementQueueJob,
 } from "../src/modules/task/async-agent-continuation.queue";
 import { runAsyncAgentContinuation } from "../src/modules/task/public-agents-chat";
+import { sanitizeTraceRequestId } from "../src/platform/trace-id";
 import type { PublicChatVideoProductionDeadlineJob } from "../src/modules/task/public-chat-video-production-deadline.queue";
 import { enforcePublicChatVideoProductionDeadline } from "../src/modules/task/public-chat-video-production-deadline.worker";
 import {
@@ -201,13 +202,36 @@ async function main(): Promise<void> {
     async (job) => {
       const c = buildInternalContext(env);
       if (job.name !== "resume") throw new Error(`unknown async continuation job: ${job.name}`);
-      const continuation = await claimQueuedAsyncAgentContinuation({
-        c,
-        expected: job.data.continuation,
-      });
-      if (!continuation) return;
-      await runAsyncAgentContinuation(c, continuation);
-      recordWorkerHealth("continuation");
+      // EXP-95 C-2（api-contract §4.2）：payload originRequestId 注入请求作用域——
+      // 续跑链路内部对 agents-bridge /chat 的出站 fetch 头（H-1/H-2 取 c.get）自动携带；
+      // 旧 payload 缺字段 → "-"（C-3），链路降级不报错（§4.3 D7）。
+      const continuationRequestId = sanitizeTraceRequestId(job.data.continuation.originRequestId);
+      if (continuationRequestId) c.set("requestId", continuationRequestId);
+      const continuationLogId = continuationRequestId || "-";
+      console.log("[inprocess-worker] async continuation begin", JSON.stringify({
+        requestId: continuationLogId,
+        continuationId: job.data.continuation.id,
+      }));
+      try {
+        const continuation = await claimQueuedAsyncAgentContinuation({
+          c,
+          expected: job.data.continuation,
+        });
+        if (!continuation) return;
+        await runAsyncAgentContinuation(c, continuation);
+        recordWorkerHealth("continuation");
+        console.log("[inprocess-worker] async continuation done", JSON.stringify({
+          requestId: continuationLogId,
+          continuationId: job.data.continuation.id,
+        }));
+      } catch (error) {
+        console.error("[inprocess-worker] async continuation fail", JSON.stringify({
+          requestId: continuationLogId,
+          continuationId: job.data.continuation.id,
+          message: error instanceof Error ? error.message : String(error),
+        }));
+        throw error;
+      }
     },
     {
       connection,
@@ -224,6 +248,14 @@ async function main(): Promise<void> {
         throw new Error(`unknown continuation settlement job: ${job.name}`);
       }
       const c = buildInternalContext(env);
+      // EXP-95 C-2/C-3：settlement 恢复同样注入冻结的 originRequestId（record 构造时
+      // 已自 capsule 继承）——恢复链路出站头携带同一 ID；begin 行带 requestId 字段。
+      const settlementRequestId = sanitizeTraceRequestId(job.data.record.originRequestId);
+      if (settlementRequestId) c.set("requestId", settlementRequestId);
+      console.log("[inprocess-worker] continuation settlement begin", JSON.stringify({
+        requestId: settlementRequestId || "-",
+        effectId: job.data.record.effectId,
+      }));
       const outcome = await executeContinuationSettlementRecoveryCapsule({
         c,
         record: job.data.record,
@@ -236,6 +268,7 @@ async function main(): Promise<void> {
         },
       });
       console.log("[inprocess-worker] continuation settlement", JSON.stringify({
+        requestId: settlementRequestId || "-",
         effectId: job.data.record.effectId,
         publicTurnId: job.data.record.publicTurnId,
         outcome,
@@ -250,11 +283,15 @@ async function main(): Promise<void> {
       if (job.name !== "enforce") {
         throw new Error(`unknown video production deadline job: ${job.name}`);
       }
-      const outcome = await enforcePublicChatVideoProductionDeadline(
-        buildInternalContext(env),
-        job.data,
-      );
-      console.log("[inprocess-worker] video production deadline", JSON.stringify(outcome));
+      const c = buildInternalContext(env);
+      // EXP-95 C-3：deadline 行统一带 requestId 字段（原值或 "-"）。
+      const deadlineRequestId = sanitizeTraceRequestId(job.data.originRequestId);
+      if (deadlineRequestId) c.set("requestId", deadlineRequestId);
+      const outcome = await enforcePublicChatVideoProductionDeadline(c, job.data);
+      console.log("[inprocess-worker] video production deadline", JSON.stringify({
+        ...outcome,
+        requestId: deadlineRequestId || "-",
+      }));
       recordWorkerHealth("video_production_deadline");
     },
     { connection, concurrency: 2, maxStalledCount: 0 },

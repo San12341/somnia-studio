@@ -50,6 +50,8 @@ export type AgentsChatRequest = Readonly<{
   systemPrompt: string;
   sessionId?: string;
   userId?: string;
+  /** EXP-95 A-1（api-contract §3.2）：传播域请求 ID（头 > raw.observabilityContext.requestId > 无）。 */
+  requestId?: string;
   model: string;
   apiBaseUrl: string;
   apiKey: string;
@@ -309,9 +311,37 @@ function resolveApiStyle(value: unknown): "openai-completions" | "openai-respons
   );
 }
 
+// EXP-95 §1.3 跨端统一 ID 清洗（agents-cli 侧独立实现，与 hono-api / media-worker Go 同规则）：
+// trim → [A-Za-z0-9._-] 白名单剔除 → 128 截断。
+const AGENTS_BRIDGE_TRACE_ID_FORBIDDEN = /[^A-Za-z0-9._-]/g;
+
+export function sanitizeAgentsBridgeRequestId(rawId?: string | null): string {
+  const trimmed = (rawId ?? "").trim();
+  if (!trimmed) return "";
+  return trimmed.replace(AGENTS_BRIDGE_TRACE_ID_FORBIDDEN, "").slice(0, 128);
+}
+
+/**
+ * EXP-95 A-1（api-contract §3.2）解析优先级：
+ * HTTP 头 `x-request-id`（http-server 传入）> `raw.observabilityContext.requestId`
+ * （流式路径 body 已带，发送端零改动即刻生效）> 无（undefined，降级）。
+ */
+function resolveAgentsBridgeRequestId(
+  raw: JsonObject,
+  incomingRequestId?: string | null,
+): string {
+  const fromHeader = sanitizeAgentsBridgeRequestId(incomingRequestId);
+  if (fromHeader) return fromHeader;
+  const observability = isJsonObject(raw.observabilityContext) ? raw.observabilityContext : null;
+  const fromContext =
+    observability && typeof observability.requestId === "string" ? observability.requestId : null;
+  return sanitizeAgentsBridgeRequestId(fromContext);
+}
+
 export function parseAgentsChatRequest(
   value: unknown,
   environment: NodeJS.ProcessEnv = process.env,
+  incomingRequestId?: string | null,
 ): AgentsChatRequest {
   if (!isJsonObject(value)) {
     throw new BridgeRequestError("请求体必须是 JSON 对象", "invalid_request_body");
@@ -421,6 +451,9 @@ export function parseAgentsChatRequest(
     remoteToolCatalog,
     remoteToolConfig,
     turnContext: projectTurnContext(value),
+    ...(resolveAgentsBridgeRequestId(value, incomingRequestId)
+      ? { requestId: resolveAgentsBridgeRequestId(value, incomingRequestId) }
+      : {}),
     raw: value,
   };
 }

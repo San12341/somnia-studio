@@ -106,7 +106,9 @@ func (s *MediaServer) fetchSource(ctx context.Context, src *tapmediav1.MediaSour
 	return dest, nil
 }
 
-func (s *MediaServer) Health(ctx context.Context, _ *tapmediav1.HealthRequest) (*tapmediav1.HealthResponse, error) {
+func (s *MediaServer) Health(ctx context.Context, _ *tapmediav1.HealthRequest) (resp *tapmediav1.HealthResponse, err error) {
+	trace := beginWorkerRPC(ctx, "Health")
+	defer func() { trace.finish(workerRPCErrSummary(err)) }()
 	version, err := s.runner.Version(ctx)
 	if err != nil {
 		return &tapmediav1.HealthResponse{Ok: false}, nil
@@ -118,7 +120,9 @@ func (s *MediaServer) Health(ctx context.Context, _ *tapmediav1.HealthRequest) (
 	return &tapmediav1.HealthResponse{Ok: true, FfmpegVersion: version, StorageBucket: bucket}, nil
 }
 
-func (s *MediaServer) ProbeMedia(ctx context.Context, req *tapmediav1.ProbeMediaRequest) (*tapmediav1.ProbeMediaResponse, error) {
+func (s *MediaServer) ProbeMedia(ctx context.Context, req *tapmediav1.ProbeMediaRequest) (resp *tapmediav1.ProbeMediaResponse, err error) {
+	trace := beginWorkerRPC(ctx, "ProbeMedia")
+	defer func() { trace.finish(workerRPCErrSummary(err)) }()
 	release, err := s.acquireJobSlot(ctx)
 	if err != nil {
 		return nil, err
@@ -157,7 +161,9 @@ func PosterKey(userID string, now time.Time) string {
 	return fmt.Sprintf("gen/thumbnails/%s/%s/%s.jpg", url.PathEscape(userID), datePrefix, uuid.NewString())
 }
 
-func (s *MediaServer) ExtractPoster(ctx context.Context, req *tapmediav1.ExtractPosterRequest) (*tapmediav1.ExtractPosterResponse, error) {
+func (s *MediaServer) ExtractPoster(ctx context.Context, req *tapmediav1.ExtractPosterRequest) (resp *tapmediav1.ExtractPosterResponse, err error) {
+	trace := beginWorkerRPC(ctx, "ExtractPoster")
+	defer func() { trace.finish(workerRPCErrSummary(err)) }()
 	store, err := s.requireStore()
 	if err != nil {
 		return nil, err

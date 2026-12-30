@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
 	__resetMediaWorkerClientForTests,
 	MEDIA_PROBE_DEFAULT_TIMEOUT_MS,
+	buildCallOptions,
+	buildWorkerMetadata,
 	concatVideosViaMediaWorker,
 	extractPosterViaMediaWorker,
 	isMediaWorkerEnabled,
@@ -94,5 +96,50 @@ describe("media-worker probe budget", () => {
 		expect(resolveMediaProbeTimeoutMs()).toBe(MEDIA_PROBE_DEFAULT_TIMEOUT_MS);
 		process.env.MEDIA_PROBE_TIMEOUT_MS = "-1";
 		expect(resolveMediaProbeTimeoutMs()).toBe(MEDIA_PROBE_DEFAULT_TIMEOUT_MS);
+	});
+});
+
+describe("media-worker gRPC trace metadata (EXP-95 api-contract §2.1 / §7)", () => {
+	it("returns single-value string metadata under x-request-id for a clean id", () => {
+		const md = buildWorkerMetadata("req-abc_123.v2");
+		expect(md).toBeDefined();
+		const values = md?.get("x-request-id") ?? [];
+		expect(values).toHaveLength(1);
+		expect(typeof values[0]).toBe("string");
+		expect(values[0]).toBe("req-abc_123.v2");
+	});
+
+	it("sanitizes forbidden characters (incl. ':') then truncates to 128", () => {
+		const md = buildWorkerMetadata(`  ab:c:def/${"x".repeat(140)}  `);
+		const values = md?.get("x-request-id") ?? [];
+		// trim → 剔除 ':' '/' → "abcdef" + 140x = 146 → slice(0,128) → "abcdef" + 122x
+		expect(values[0]).toBe(`abcdef${"x".repeat(122)}`);
+	});
+
+	it("returns undefined for missing / empty / all-forbidden ids (Leader steer: ':::::' → undefined)", () => {
+		expect(buildWorkerMetadata(undefined)).toBeUndefined();
+		expect(buildWorkerMetadata(null)).toBeUndefined();
+		expect(buildWorkerMetadata("")).toBeUndefined();
+		expect(buildWorkerMetadata("   ")).toBeUndefined();
+		expect(buildWorkerMetadata(":::::")).toBeUndefined();
+		expect(buildWorkerMetadata(":://::")).toBeUndefined();
+	});
+
+	it("never emits binary values or -bin keys (M-2) and uses set() single-value semantics (M-3)", () => {
+		const md = buildWorkerMetadata("req-1");
+		expect(md).toBeDefined();
+		const values = md?.get("x-request-id") ?? [];
+		expect(values).toHaveLength(1);
+		expect(Buffer.isBuffer(values[0])).toBe(false);
+		expect(md?.get("x-request-id-bin")).toHaveLength(0);
+	});
+
+	it("omits the metadata key from CallOptions when there is no id (M-4, byte-identical to现状)", () => {
+		const deadline = new Date();
+		const withoutId = buildCallOptions(deadline, undefined);
+		expect(Object.keys(withoutId)).toEqual(["deadline"]);
+		expect("metadata" in withoutId).toBe(false);
+		const withId = buildCallOptions(deadline, buildWorkerMetadata("req-1"));
+		expect(Object.keys(withId)).toEqual(["deadline", "metadata"]);
 	});
 });

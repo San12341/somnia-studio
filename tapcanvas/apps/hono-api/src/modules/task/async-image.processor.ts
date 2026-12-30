@@ -27,6 +27,7 @@ import {
 } from "./async-image.queue";
 import { QUEUE_NAMES } from "./queues";
 import { readGenerationAssetContextFromRaw } from "./generation-asset-context";
+import { sanitizeTraceRequestId } from "../../platform/trace-id";
 
 const ASYNC_IMAGE_VENDOR = "muse";
 export const ASYNC_IMAGE_DISPATCH_PROVIDER = "async_image_dispatch";
@@ -452,9 +453,12 @@ async function executeTaskWithWorkerContext(
 		if (job.apiKeyId) c.set("apiKeyId", job.apiKeyId);
 		c.set("publicApi", true);
 		c.set("routingTaskKind", job.request.kind);
-		c.set("requestId", `async-image:${job.taskId}`);
+		// EXP-95 C-1（api-contract §4.2）：原始 ID 优先、合成 ID 回退；合成形态
+		// `async-image-<taskId>`（`-` 连接，OP-5 生效，`:` 形态废止——与仓内
+		// queues.ts 队列命名惯例一致）。空值经 §1.3 清洗（旧消息重放回退，不报错）。
+		c.set("requestId", sanitizeTraceRequestId(job.originRequestId) || `async-image-${job.taskId}`);
 		// EXP-94：worker 读回值经 options 显式传递（含 null 显式声明无映射）——
-		// synthetic requestId（async-image:{taskId}）保留仅作 worker 自身日志语义，
+		// synthetic requestId（async-image-{taskId}）保留仅作 worker 自身日志语义，
 		// 不落入 request_id 取值链（api-contract §4 #3 取值不变量）。
 		const triggerRequestId = await readbackAsyncImageTriggerRequestId(env, job.taskId);
 		try {

@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 
 import { BridgeRequestError, parseAgentsChatRequest } from "./contracts.js";
-import type { JsonObject } from "./contracts.js";
+import type { AgentsChatRequest, JsonObject } from "./contracts.js";
 import type { BridgeStreamEvent } from "./event-projector.js";
 import { HarnessChatLifecycleStore } from "./chat-lifecycle.js";
 import { HarnessRuntime, resolveDshHome } from "./harness-runtime.js";
@@ -66,6 +66,27 @@ class SessionSerialGate {
       if (this.tails.get(key) === current) this.tails.delete(key);
     }
   }
+}
+
+// EXP-95 A-1/A-3（api-contract §3.2）：请求头读取与 /chat 三行式结构化日志。
+// 零日志框架依赖：单行 JSON 经 stdout → logs/agents-bridge.log（start.sh :109-116 既有映射）。
+function readAgentsBridgeRequestIdHeader(request: IncomingMessage): string | null {
+  const raw = request.headers["x-request-id"];
+  if (Array.isArray(raw)) return raw.length > 0 ? String(raw[raw.length - 1]) : null;
+  return typeof raw === "string" ? raw : null;
+}
+
+function logAgentsBridgeChatLine(fields: Record<string, unknown>): void {
+  process.stdout.write(`${JSON.stringify(fields)}\n`);
+}
+
+function agentsBridgeChatLogBase(chatRequest: AgentsChatRequest): Record<string, unknown> {
+  return {
+    ts: new Date().toISOString(),
+    svc: "agents-bridge",
+    // 无 ID → "-" 占位（始终打字段，grep 口径稳定；每回合 2~3 行，不打 prompt/响应内容）。
+    requestId: chatRequest.requestId ?? "-",
+  };
 }
 
 function authorize(request: IncomingMessage, token: string | undefined): boolean {
@@ -272,19 +293,46 @@ export async function startHarnessHttpServer(
       }
 
       const raw = await readJson(request, options.bodyLimitBytes ?? 8_000_000);
-      const chatRequest = parseAgentsChatRequest(raw, options.environment ?? process.env);
+      // EXP-95 A-1（api-contract §3.2）：HTTP 头 x-request-id 作为最高优先级解析源传入。
+      const chatRequest = parseAgentsChatRequest(
+        raw,
+        options.environment ?? process.env,
+        readAgentsBridgeRequestIdHeader(request),
+      );
       const requestSignal = requestAbortSignal(request, response);
       const run = async (): Promise<void> => {
         const lifecycleLease = await lifecycle.begin(chatRequest);
         const abortSignal = combineAbortSignals([requestSignal, lifecycleLease.signal]);
         const lifecycleUserId = chatRequest.userId ?? "anonymous";
+        const chatRunStartedAtMs = Date.now();
+        // EXP-95 A-3：/chat 三行式结构化日志之首行（字段定死，api-contract §3.2）。
+        logAgentsBridgeChatLine({
+          ...agentsBridgeChatLogBase(chatRequest),
+          phase: "chat_begin",
+          userId: lifecycleUserId,
+          sessionId: lifecycleLease.sessionId,
+          stream: chatRequest.stream === true,
+          model: chatRequest.model,
+          promptChars: chatRequest.prompt.length,
+        });
         if (!chatRequest.stream) {
           try {
             const result = await runtime.run(chatRequest, () => undefined, abortSignal);
             await lifecycle.complete(lifecycleUserId, lifecycleLease.sessionId, result, lifecycleLease.turnId);
+            logAgentsBridgeChatLine({
+              ...agentsBridgeChatLogBase(chatRequest),
+              phase: "chat_done",
+              turnId: lifecycleLease.turnId,
+              durationMs: Date.now() - chatRunStartedAtMs,
+            });
             writeJson(response, 200, result.response);
           } catch (error: unknown) {
             await lifecycle.fail(lifecycleUserId, lifecycleLease.sessionId, error, lifecycleLease.turnId);
+            logAgentsBridgeChatLine({
+              ...agentsBridgeChatLogBase(chatRequest),
+              phase: "chat_fail",
+              errCode: errorDetails(error).code,
+            });
             throw error;
           }
           return;
@@ -295,10 +343,22 @@ export async function startHarnessHttpServer(
         try {
           const result = await runtime.run(chatRequest, (event) => writer.emit(event), abortSignal);
           await lifecycle.complete(lifecycleUserId, lifecycleLease.sessionId, result, lifecycleLease.turnId);
+          logAgentsBridgeChatLine({
+            ...agentsBridgeChatLogBase(chatRequest),
+            phase: "chat_done",
+            turnId: lifecycleLease.turnId,
+            durationMs: Date.now() - chatRunStartedAtMs,
+          });
           result.projector.finish(result.response, result.text);
         } catch (error: unknown) {
           await lifecycle.fail(lifecycleUserId, lifecycleLease.sessionId, error, lifecycleLease.turnId);
           const details = errorDetails(error);
+          // EXP-95 A-3：中断/失败同样有 fail 行覆盖（R3）。
+          logAgentsBridgeChatLine({
+            ...agentsBridgeChatLogBase(chatRequest),
+            phase: "chat_fail",
+            errCode: details.code,
+          });
           writer.emit({
             event: "error",
             data: {

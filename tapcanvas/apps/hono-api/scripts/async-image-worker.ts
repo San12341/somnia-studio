@@ -13,6 +13,7 @@ import {
 } from "../src/modules/task/async-image.processor";
 import { QUEUE_NAMES } from "../src/modules/task/queues";
 import { assertTaskPersistenceIntegrity } from "../src/modules/task/task-persistence-integrity";
+import { sanitizeTraceRequestId } from "../src/platform/trace-id";
 
 setGlobalDispatcher(new Agent({ headersTimeout: 0, bodyTimeout: 0, connectTimeout: 30_000 }));
 
@@ -43,14 +44,25 @@ async function main(): Promise<void> {
 		QUEUE_NAMES.asyncImage,
 		async (job) => {
 			if (job.name !== "async-image") throw new Error(`unknown async image job: ${job.name}`);
+			// EXP-95 C-3（api-contract §4.2）：主循环 begin/done 结构化行统一带
+			// requestId 字段（payload 原值，旧消息缺失 → "-"）；begin 行为本次补齐。
+			const jobRequestId = sanitizeTraceRequestId(job.data.originRequestId) || "-";
+			console.log("[async-image-worker] job begin", JSON.stringify({
+				requestId: jobRequestId,
+				taskId: job.data.taskId,
+			}));
 			await processAsyncImageTask(env, job.data);
-			console.log("[async-image-worker] job completed", JSON.stringify({ taskId: job.data.taskId }));
+			console.log("[async-image-worker] job completed", JSON.stringify({
+				requestId: jobRequestId,
+				taskId: job.data.taskId,
+			}));
 		},
 		{ connection, concurrency: 2, maxStalledCount: 0 },
 	);
 
 	worker.on("failed", (job, error) => {
 		console.error("[async-image-worker] job failed", {
+			requestId: sanitizeTraceRequestId(job?.data.originRequestId) || "-",
 			taskId: job?.data.taskId ?? null,
 			message: error.message,
 		});

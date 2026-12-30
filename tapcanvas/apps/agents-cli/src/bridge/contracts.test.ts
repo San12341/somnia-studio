@@ -91,3 +91,41 @@ test("rejects required external skills when no authenticated resolver is supplie
       error.code === "external_skill_resolver_required",
   );
 });
+
+// EXP-95 A-1（api-contract §3.2）：接收端解析优先级与清洗。
+test("EXP-95 A-1: header outranks raw.observabilityContext.requestId; absent ids leave the field undefined", () => {
+  // 头优先于 body observabilityContext
+  const viaHeader = parseAgentsChatRequest(
+    { ...baseRequest, observabilityContext: { requestId: "ctx-id-1" } },
+    process.env,
+    " hdr-id-1 ",
+  );
+  assert.equal(viaHeader.requestId, "hdr-id-1");
+
+  // 无头 → raw.observabilityContext（流式路径发送端零改动即刻生效）
+  const viaContext = parseAgentsChatRequest({
+    ...baseRequest,
+    observabilityContext: { requestId: "ctx-id-2" },
+  });
+  assert.equal(viaContext.requestId, "ctx-id-2");
+
+  // 双双缺席 → 字段缺席（D7 降级，与现状一致）
+  const none = parseAgentsChatRequest({ ...baseRequest });
+  assert.equal(none.requestId, undefined);
+});
+
+test("EXP-95 A-1: §1.3 sanitization (forbidden chars stripped, 128 truncation, empty falls through)", () => {
+  const sanitized = parseAgentsChatRequest({ ...baseRequest }, process.env, " a:b:c ");
+  assert.equal(sanitized.requestId, "abc");
+
+  const truncated = parseAgentsChatRequest({ ...baseRequest }, process.env, "y".repeat(200));
+  assert.equal(truncated.requestId?.length, 128);
+
+  // 头清洗后为空 → 回落 observabilityContext
+  const fallback = parseAgentsChatRequest(
+    { ...baseRequest, observabilityContext: { requestId: "ctx-id-9" } },
+    process.env,
+    ":::::",
+  );
+  assert.equal(fallback.requestId, "ctx-id-9");
+});

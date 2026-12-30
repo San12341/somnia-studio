@@ -47,6 +47,12 @@ export type ContinuationSettlementRecordV1 = {
 	lastError: string | null;
 	createdAt: string;
 	updatedAt: string;
+	/**
+	 * EXP-95 P-3（api-contract §4.1）：HTTP 请求域原始 requestId（传播面）。
+	 * record 构造时自 recoveryCapsule.continuation 冻结值继承——恢复场景无 HTTP
+	 * 上下文，读冻结值，不新造 ID（D1 载体约束）。可选：旧 record 缺失时降级。
+	 */
+	originRequestId?: string;
 	recoveryCapsule?: ContinuationSettlementRecoveryCapsuleV1;
 	terminalBoundary?: ContinuationSettlementTerminalBoundaryV1;
 };
@@ -102,6 +108,10 @@ export function createContinuationSettlementRecord(input: {
 		lastError: input.lastError?.trim() || null,
 		createdAt: nowIso,
 		updatedAt: nowIso,
+		// EXP-95 P-3：自 capsule 内 continuation 的冻结值继承（单一冻结来源，不新造 ID）。
+		...(input.recoveryCapsule?.continuation.originRequestId
+			? { originRequestId: input.recoveryCapsule.continuation.originRequestId }
+			: {}),
 		...(input.recoveryCapsule ? { recoveryCapsule: structuredClone(input.recoveryCapsule) } : {}),
 	};
 }

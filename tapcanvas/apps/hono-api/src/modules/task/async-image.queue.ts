@@ -12,6 +12,13 @@ export type AsyncImageQueueJob = Readonly<{
 	apiKeyBillingTeamId: string | null;
 	apiKeyId: string | null;
 	enqueuedAt: string;
+	/**
+	 * EXP-95 P-1（api-contract §4.1）：HTTP 请求域原始 requestId（传播面）。
+	 * 可选字段：旧消息（无此字段）重放时消费侧 `??` 回退合成 ID，不报错（§4.3 D7）。
+	 * 与 EXP-94 落库域 triggerRequestId（task_statuses.request_id）同源同一 HTTP
+	 * requestId、两通道互不替代（契约 §1.2 交汇点 1/2）。
+	 */
+	originRequestId?: string;
 }>;
 
 export type AsyncImageQueueReadinessProbe = Readonly<{
