@@ -45,36 +45,13 @@ import { internalRouter } from "./modules/internal/internal.routes";
 import { accountAdminRouter, accountRouter } from "./modules/account/account.routes";
 import { getRuntimeLifecycleStatus } from "./platform/node/runtime-lifecycle";
 import {
+	API_BOOT_TIME_ISO,
+	readRuntimeBuildVersionMeta,
+} from "./platform/node/runtime-build-meta";
+import { observabilityRouter } from "./modules/observability/observability.routes";
+import {
 	promptLibraryRouter,
 } from "./modules/prompt-library/prompt-library.routes";
-
-const API_BOOT_TIME_ISO = new Date().toISOString();
-
-function readRuntimeBuildVersionMeta(): {
-	version: string;
-	gitHash: string;
-	buildTime: string;
-	pid: number | null;
-} {
-	const processRef = (globalThis as any)?.process;
-	const env = processRef?.env || {};
-	const version = String(env.TAP_API_VERSION || env.npm_package_version || "0.1.0");
-	const gitHash = String(
-		env.TAP_BUILD_GIT_SHA ||
-			env.GIT_COMMIT_SHA ||
-			env.VERCEL_GIT_COMMIT_SHA ||
-			"unknown",
-	).trim();
-	const buildTime = String(
-		env.TAP_BUILD_TIME ||
-			env.BUILD_TIME ||
-			env.VERCEL_GIT_COMMIT_TIMESTAMP ||
-			"unknown",
-	).trim();
-	const pidRaw = Number(processRef?.pid);
-	const pid = Number.isFinite(pidRaw) && pidRaw > 0 ? Math.trunc(pidRaw) : null;
-	return { version, gitHash, buildTime, pid };
-}
 
 export async function createTapCanvasApp(): Promise<OpenAPIHono<AppEnv>> {
 	await installDomParserIfNeeded();
@@ -315,6 +292,8 @@ export async function createTapCanvasApp(): Promise<OpenAPIHono<AppEnv>> {
 	app.route("/account", accountRouter);
 	app.route("/admin/account", accountAdminRouter);
 	app.route(MUSE_POOL_PROXY_PATH, musePoolRouter);
+	// EXP-92 日志与监控：4 个新增端点（OBS-01~04），守卫/只读边界见模块内说明
+	app.route("/admin/observability", observabilityRouter);
 
 	// External API keys & public endpoints
 	app.route("/api-keys", apiKeyRouter);

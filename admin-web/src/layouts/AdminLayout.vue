@@ -3,16 +3,20 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Bell,
+  CircleCheckFilled,
   Coin,
   Cpu,
   DataAnalysis,
+  Document,
   Expand,
   Fold,
   FolderOpened,
   List,
+  Monitor,
   Present,
   ShoppingBag,
   SwitchButton,
+  Timer,
   User,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
@@ -26,6 +30,15 @@ const navGroups = [
   {
     label: '概览',
     items: [{ path: '/dashboard', title: '运营总览', icon: DataAnalysis }],
+  },
+  {
+    label: '日志与监控',
+    items: [
+      { path: '/monitoring', title: '监控看板', icon: Monitor },
+      { path: '/monitoring/requests', title: '请求日志', icon: Document },
+      { path: '/monitoring/tasks', title: '任务跟踪', icon: Timer },
+      { path: '/monitoring/health', title: '健康探针', icon: CircleCheckFilled },
+    ],
   },
   {
     label: '号池与模型',

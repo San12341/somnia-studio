@@ -36,6 +36,7 @@ import { attachYjsWebsocketServer } from "./modules/realtime/yjs-realtime";
 import { attachPresenceWebsocketServer } from "./modules/realtime/presence-ws";
 import { markRuntimeDraining, markRuntimeReady } from "./platform/node/runtime-lifecycle";
 import { startFlowVersionRetentionScheduler } from "./modules/flow/flow-version-retention";
+import { startLogRetentionScheduler } from "./modules/observability/log-retention";
 import { waitForGracefulShutdown } from "./platform/node/graceful-shutdown";
 import { ensureBootstrapAdmin } from "./modules/auth/bootstrap-admin";
 import { syncBuiltInGreetingWorkflow } from "./modules/agents/system-greeting-workflow";
@@ -75,6 +76,9 @@ async function bootstrap() {
 	await attachPresenceWebsocketServer(app.getHttpServer());
 	markRuntimeReady();
 	const stopFlowVersionRetentionScheduler = startFlowVersionRetentionScheduler();
+	// EXP-92 OP-4：日志保留 sweep（api_request_logs 30d / vendor_api_call_logs 90d），
+	// NODE_ENV=test 跳过；停机注销紧邻 flow 版调用处。
+	const stopLogRetentionScheduler = startLogRetentionScheduler();
 	const shutdownCleanups: Array<() => void> = [];
 	// 画布 SSE 跨进程中继已内建在 canvas-sse.manager：REDIS_URL 存在即自动
 	// publish/subscribe（首个 SSE 连接建立时惰性订阅），无需在此单独启动。
@@ -139,6 +143,7 @@ async function bootstrap() {
 		if (shutdownStarted) return;
 		shutdownStarted = true;
 		stopFlowVersionRetentionScheduler();
+		stopLogRetentionScheduler();
 		for (const cleanup of shutdownCleanups) cleanup();
 		markRuntimeDraining(signal);
 		console.log(`[api] ${signal} received; readiness disabled and server draining`);
