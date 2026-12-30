@@ -131,6 +131,8 @@ export interface VendorCallLogItem {
   userName?: string | null
   taskKind?: string | null
   status: string
+  /** EXP-94 Δ4（契约 §3.4）：触发该 vendor 调用的请求 ID；历史行 NULL；仅行创建方写入一次、永不被覆盖（BR-94-6） */
+  requestId?: string | null
   startedAt?: string | null
   finishedAt?: string | null
   durationMs?: number | null

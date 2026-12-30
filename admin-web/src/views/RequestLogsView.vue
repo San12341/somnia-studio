@@ -1,23 +1,39 @@
 <script setup lang="ts">
-import { computed, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Search, WarningFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { ApiError } from '@/api/http'
 import {
   getRequestLogDetail,
   getRequestLogs,
+  getTasksByRequest,
+  type ErrorLogMeta,
   type RequestLogDetail,
   type RequestLogListItem,
+  type TaskMappingItem,
   type TraceEvent,
 } from '@/api/observability'
 import {
   ASSOC_DISPATCH_BADGE,
+  ASSOC_LOADING_TAIL,
+  ASSOC_MAPPED_TAIL,
+  ASSOC_UNMAPPED_TAIL,
+  ASSOC_VIEW_TASK_BTN,
+  BOUNDARY_ERRORLOG_ABSENT,
+  BOUNDARY_ERRORLOG_OFF,
+  BOUNDARY_ERRORLOG_ON,
   BROKEN_DOWNSTREAM_ITEMS,
+  buildAssocDispatchPrefix,
+  buildAssocErrorTail,
   DOWNSTREAM_BLOCK_BADGE,
   DOWNSTREAM_BLOCK_FOOT,
   DOWNSTREAM_BLOCK_NOTE,
   DOWNSTREAM_BLOCK_TITLE,
   DOWNSTREAM_UNKNOWN_BADGE,
+  EMPTY_STATE_A_DESC,
+  EMPTY_STATE_A_TITLE,
+  ERRORLOG_DISABLED_MISS_REASON,
   PROBE_COMMAND_TEMPLATES,
   PROBE_COMMAND_PROJECT_ROOT_PLACEHOLDER,
   PROBE_PROJECT_ROOT_NOTE,
@@ -25,13 +41,16 @@ import {
   TRACE_DISPATCH_STAGE_ANCHOR,
   TRACE_NO_DOWNSTREAM_TEXT,
   TRACE_REQUEST_START_STAGE,
-  buildAssocDispatchText,
   buildProbeCommand,
   copyTextToClipboard,
+  formatSampleRate4xx,
   validateRequestId,
   type ProbeCommandTemplate,
 } from '@/constants/observability'
 import { formatDateTime, formatDurationMs } from '@/utils/format'
+
+const route = useRoute()
+const router = useRouter()
 
 type TableState = 'normal' | 'loading' | 'empty' | 'emptyById' | 'error'
 
@@ -40,8 +59,10 @@ const tableError = ref('')
 const items = ref<RequestLogListItem[]>([])
 const total = ref(0)
 const slowThresholdMs = ref(30000)
+/** EXP-94：报错落库策略摘要（取自列表 meta.errorLog 实际值渲染，BR-94-8 禁写死） */
+const errorLogMeta = ref<ErrorLogMeta | null>(null)
 
-/* 筛选条件（S-2：默认 range=24h） */
+/* 筛选条件（S-2：默认 range=24h；EXP-94 增 errorOnly 本页快捷过滤） */
 const filters = reactive({
   range: '24h' as '1h' | '24h' | '7d' | 'custom',
   since: '',
@@ -53,6 +74,7 @@ const filters = reactive({
   requestId: '',
   abortedOnly: false,
   slowOnly: false,
+  errorOnly: false,
 })
 const requestIdInputError = ref('')
 const queriedMissId = ref('')
@@ -95,6 +117,8 @@ async function searchList() {
     if (res.meta && typeof res.meta.slowThresholdMs === 'number') {
       slowThresholdMs.value = res.meta.slowThresholdMs
     }
+    // EXP-94 Δ1：报错落库策略摘要（无该键 = 后端增量未合入的过渡态，保持 null 不写死数值）
+    errorLogMeta.value = res.meta?.errorLog ?? null
     tableState.value = items.value.length ? 'normal' : 'empty'
   } catch (err) {
     tableState.value = 'error'
@@ -114,8 +138,7 @@ async function searchById() {
   tableError.value = ''
   try {
     const detail = await getRequestLogDetail(check.trimmed)
-    drawerDetail.value = detail
-    drawerVisible.value = true
+    openDrawerWithDetail(detail)
     tableState.value = items.value.length ? 'normal' : 'empty'
   } catch (err) {
     if (err instanceof ApiError && (err.code === 'request_log_not_found' || err.status === 404)) {
@@ -138,7 +161,7 @@ function handleSearch() {
   }
 }
 
-/** 重置：同时清空请求 ID 输入框与全部列表筛选条件，按默认口径（range=24h）重新查询列表 */
+/** 重置：同时清空请求 ID 输入框与全部列表筛选条件（含 EXP-94 仅看报错），按默认口径（range=24h）重新查询列表 */
 function handleReset() {
   filters.range = '24h'
   filters.since = ''
@@ -150,6 +173,7 @@ function handleReset() {
   filters.requestId = ''
   filters.abortedOnly = false
   filters.slowOnly = false
+  filters.errorOnly = false
   requestIdInputError.value = ''
   pagination.page = 1
   void searchList()
@@ -170,6 +194,54 @@ function handleRequestIdEnter() {
 function clearRequestIdError() {
   if (requestIdInputError.value) requestIdInputError.value = ''
 }
+
+/* ========== EXP-94 §5-1 带参自动检索（FR-94-12 / AC-94-9） ==========
+ * 任务抽屉「查看关联请求」/ 反向跳转经 /monitoring/requests?requestId=<id> 跳入：
+ * onMounted 读 query → 白名单校验 → 填入检索框并自动走既有 searchById 流程（404 → 空态 B 复用）；
+ * 检索完成后 router.replace 清 query（防刷新重复触发）。校验失败不发起查询，仅提示并清参。 */
+
+onMounted(() => {
+  const q = route.query.requestId
+  const raw = typeof q === 'string' ? q.trim() : ''
+  const hadQuery = q !== undefined
+  const clearQuery = () => {
+    void router.replace({ query: { ...route.query, requestId: undefined } })
+  }
+  if (raw) {
+    filters.requestId = raw
+    const check = validateRequestId(raw)
+    if (check.valid) {
+      // 自动走既有 searchById 流程（白名单校验、404 → 空态 B 复用）；检索完成后清 query（契约 §5-1）
+      void searchById().then(clearQuery)
+    } else {
+      requestIdInputError.value = check.message
+      clearQuery()
+    }
+  } else if (hadQuery) {
+    clearQuery()
+  }
+})
+
+/* ========== EXP-94 仅看报错快捷过滤（ui v4 D-94-02） ==========
+ * 契约 OBS-03 statusClass 单值（2xx/4xx/5xx 二选一），「4xx ∪ 5xx」无服务端参数承载，
+ * 故实现为当前页内本地过滤（分页与总数仍为服务端口径，页脚有说明标注）。 */
+const visibleItems = computed(() => {
+  if (!filters.errorOnly) return items.value
+  return items.value.filter((r) => typeof r.status === 'number' && r.status >= 400)
+})
+
+const errorOnlyFiltering = computed(() => filters.errorOnly && items.value.length > 0)
+
+/* ========== EXP-94 空态 B 未命中原因（§3.4 A：条件条目 ③ 随总开关闭合插入） ========== */
+
+const missReasons = computed(() => {
+  if (errorLogMeta.value && !errorLogMeta.value.enabled) {
+    const list = [...REQUEST_ID_MISS_REASONS]
+    list.splice(2, 0, ERRORLOG_DISABLED_MISS_REASON)
+    return list
+  }
+  return REQUEST_ID_MISS_REASONS
+})
 
 /* ========== 列表渲染 ========== */
 
@@ -223,13 +295,102 @@ const dispatchEvent = computed(() =>
   traceEvents.value.find((e) => e.stage === TRACE_DISPATCH_STAGE_ANCHOR) || null,
 )
 
-const assocText = computed(() => {
+const assocPrefix = computed(() => {
   const meta = (dispatchEvent.value?.meta || {}) as Record<string, unknown>
-  return buildAssocDispatchText(
+  return buildAssocDispatchPrefix(
     typeof meta.vendor === 'string' ? meta.vendor : undefined,
     typeof meta.taskKind === 'string' ? meta.taskKind : undefined,
   )
 })
+
+/* ---- EXP-94 落库原因（ui v4 D-94-02：慢 / 中断 / 报错 / 多命中组合，前端按行数据折算） ---- */
+
+const persistReasonText = computed(() => {
+  const d = drawerDetail.value
+  if (!d) return ''
+  const isSlow = typeof d.durationMs === 'number' && d.durationMs >= slowThresholdMs.value
+  const isAborted = d.aborted
+  const isErr = typeof d.status === 'number' && d.status >= 400
+  const parts: string[] = []
+  if (isSlow) {
+    parts.push(`慢请求（${d.durationMs.toLocaleString('zh-CN')} ≥ ${slowThresholdMs.value.toLocaleString('zh-CN')} ms）`)
+  }
+  if (isAborted) parts.push('中断请求（aborted=true）')
+  if (isErr) parts.push(`报错请求（${d.status} ≥ 400）`)
+  if (!parts.length) return '—（未达任何落库条件）'
+  return parts.length >= 2 ? `${parts.join(' + ')}（多命中组合）` : parts[0]
+})
+
+/* ---- EXP-94 反向跳转（D-94-04 二态）：仅当 dispatch 锚事件存在时调 OBS-05 解析（B-2 方案 a，
+   详情响应无冗余字段）；空数组 = 历史行无映射诚实态（EC-94-02 恒 200 无 404） ---- */
+
+type AssocState = 'idle' | 'loading' | 'mapped' | 'unmapped' | 'error'
+const assocState = ref<AssocState>('idle')
+const assocTasks = ref<TaskMappingItem[]>([])
+const assocError = ref('')
+let assocSeq = 0
+
+async function resolveAssoc(requestId: string) {
+  const seq = ++assocSeq
+  assocState.value = 'loading'
+  assocTasks.value = []
+  assocError.value = ''
+  try {
+    const res = await getTasksByRequest(requestId)
+    // 抽屉已切换 / 已关闭时丢弃过期响应
+    if (seq !== assocSeq || drawerDetail.value?.id !== requestId) return
+    assocTasks.value = res.tasks || []
+    assocState.value = assocTasks.value.length ? 'mapped' : 'unmapped'
+  } catch (err) {
+    if (seq !== assocSeq || drawerDetail.value?.id !== requestId) return
+    assocState.value = 'error'
+    assocError.value = err instanceof Error ? err.message : '任务映射解析失败'
+  }
+}
+
+/** 抽屉打开统一入口：设置详情并按 dispatch 锚事件决定是否发起 by-request 映射解析 */
+function openDrawerWithDetail(detail: RequestLogDetail) {
+  drawerDetail.value = detail
+  drawerVisible.value = true
+  const hasDispatch = !detail.trace?.truncated &&
+    (detail.trace?.events || []).some((e) => e.stage === TRACE_DISPATCH_STAGE_ANCHOR)
+  if (hasDispatch) {
+    void resolveAssoc(detail.id)
+  } else {
+    assocSeq += 1
+    assocState.value = 'idle'
+    assocTasks.value = []
+    assocError.value = ''
+  }
+}
+
+/** 「分发已确认」行尾段（按二态 + loading/error 中间态取常量文案） */
+const assocTail = computed(() => {
+  switch (assocState.value) {
+    case 'mapped':
+      return ASSOC_MAPPED_TAIL
+    case 'unmapped':
+      return ASSOC_UNMAPPED_TAIL
+    case 'loading':
+      return ASSOC_LOADING_TAIL
+    case 'error':
+      return buildAssocErrorTail(assocError.value)
+    default:
+      return ''
+  }
+})
+
+/** OBS-05 status 为 vendor 域枚举（契约 §3.2，与 Muse 任务域枚举不同）：进行中 / 成功 / 失败 */
+function mappingStatusText(status: string): string {
+  if (status === 'succeeded') return '成功'
+  if (status === 'failed') return '失败'
+  return '进行中'
+}
+
+/** 反向页跳（N-4 页跳形态）：跳任务跟踪页并预填 Tab2「任务 ID」筛选（AC-94-10） */
+function jumpToTask(taskId: string) {
+  void router.push({ name: 'monitoring-tasks', query: { taskId } })
+}
 
 function eventClass(ev: TraceEvent): string {
   const stage = ev.stage || ''
@@ -287,8 +448,7 @@ function openRow(row: RequestLogListItem) {
 
 async function openRowDetail(id: string) {
   try {
-    drawerDetail.value = await getRequestLogDetail(id)
-    drawerVisible.value = true
+    openDrawerWithDetail(await getRequestLogDetail(id))
   } catch (err) {
     ElMessage.error(err instanceof Error ? err.message : '加载请求详情失败')
   }
@@ -300,19 +460,28 @@ async function openRowDetail(id: string) {
     <div class="page-toolbar">
       <div>
         <div class="page-title">请求日志</div>
-        <div class="page-subtitle">慢请求与中断请求检索 · trace 时间线下钻</div>
+        <div class="page-subtitle">慢请求 / 中断请求 / 报错请求检索 · trace 时间线下钻</div>
       </div>
       <span class="autofresh-note">查询实时（无自动刷新）</span>
     </div>
 
-    <!-- FR-R4 数据边界提示（固定位置；阈值取响应 meta.slowThresholdMs） -->
+    <!-- FR-R4 数据边界提示（固定位置）· EXP-94 三类落库口径；参数数值取 meta.errorLog 实际生效值（BR-94-8 禁写死） -->
     <div class="boundary-banner">
       <el-icon :size="15"><WarningFilled /></el-icon>
       <span>
-        <strong>本页仅记录慢请求与中断请求</strong>（落库边界 BR-2）：时长 ≥ 慢阈值
+        <strong>本页记录慢请求、中断请求与报错请求</strong>（落库策略 · EXP-94）：① 慢请求——时长 ≥ 慢阈值
         <strong class="mono-text">{{ slowThresholdMs.toLocaleString('zh-CN') }} ms</strong>
-        （env <span class="mono-text">REQUEST_TRACE_SLOW_MS</span>）或客户端中断的请求写入
-        <span class="mono-text">api_request_logs</span>；正常速度请求仅输出 stdout trace，不出现在本列表。
+        （env <span class="mono-text">REQUEST_TRACE_SLOW_MS</span>，现值沿用）；② 中断请求——客户端中断（<span class="mono-text">aborted=true</span>）；③
+        <strong>报错请求——<span class="mono-text">status ≥ 400</span>（可配开关）</strong>。2xx 且非慢非中断的正常请求仅输出 stdout trace，不出现在本列表。<br />
+        <span class="banner-params">
+          <template v-if="errorLogMeta">
+            <template v-if="errorLogMeta.enabled">
+              {{ BOUNDARY_ERRORLOG_ON(formatSampleRate4xx(errorLogMeta.sampleRate4xx), String(errorLogMeta.sampleRate4xx), errorLogMeta.rateLimitPerMin.toLocaleString('zh-CN'), errorLogMeta.droppedRecent.toLocaleString('zh-CN'), errorLogMeta.persistFailedRecent.toLocaleString('zh-CN')) }}
+            </template>
+            <template v-else>{{ BOUNDARY_ERRORLOG_OFF }}</template>
+          </template>
+          <template v-else>{{ BOUNDARY_ERRORLOG_ABSENT }}</template>
+        </span>
       </span>
     </div>
 
@@ -400,6 +569,8 @@ async function openRowDetail(id: string) {
           </div>
           <el-checkbox v-model="filters.abortedOnly" size="small">仅看中断</el-checkbox>
           <el-checkbox v-model="filters.slowOnly" size="small">仅看慢</el-checkbox>
+          <!-- EXP-94 D-94-02 快捷入口：statusClass 契约单值，4xx∪5xx 为当前页内本地过滤（页脚有标注） -->
+          <el-checkbox v-model="filters.errorOnly" size="small" title="4xx / 5xx 报错请求快捷视图；后端列表单次仅支持单一状态码类筛选，本项为当前页内本地过滤">仅看报错（4xx / 5xx）</el-checkbox>
           <el-button type="primary" size="small" :icon="Search" @click="handleSearch">查询</el-button>
           <el-button size="small" @click="handleReset">重置</el-button>
         </div>
@@ -423,10 +594,10 @@ async function openRowDetail(id: string) {
         <!-- 正常表格 -->
         <template v-if="tableState === 'normal' || tableState === 'loading'">
           <el-table
-            :data="items"
+            :data="visibleItems"
             stripe
             highlight-current-row
-            empty-text="当前筛选范围内无慢请求或中断请求记录"
+            :empty-text="errorOnlyFiltering ? '当前页内无 4xx / 5xx 报错记录（仅看报错为本页内过滤）' : EMPTY_STATE_A_TITLE"
             @row-click="openRow"
           >
             <el-table-column label="开始时间" width="165">
@@ -482,7 +653,9 @@ async function openRowDetail(id: string) {
             </el-table-column>
           </el-table>
           <div class="pager-row">
-            <span class="pager-note">脱敏说明：列表不展示 cookie / API Key 明文 / 账号凭据（BR-3）</span>
+            <span class="pager-note">
+              脱敏说明：列表不展示 cookie / API Key 明文 / 账号凭据（BR-3）<template v-if="errorOnlyFiltering">；「仅看报错」为当前页内本地过滤（本页显示 {{ visibleItems.length }} / {{ items.length }} 条，后端单次仅支持单一状态码类筛选）</template>
+            </span>
             <el-pagination
               v-model:current-page="pagination.page"
               v-model:page-size="pagination.pageSize"
@@ -494,19 +667,19 @@ async function openRowDetail(id: string) {
           </div>
         </template>
 
-        <!-- 空态 A · 列表筛选空（与「按 ID 无命中」两场景不得混用文案，design §6.5） -->
+        <!-- 空态 A · 列表筛选空（与「按 ID 无命中」两场景不得混用文案，design §6.5；EXP-94 口径同步） -->
         <div v-else-if="tableState === 'empty'" class="state-block">
           <div class="state-icon state-icon--empty">
             <el-icon :size="22"><Search /></el-icon>
           </div>
-          <div class="state-title">当前筛选范围内无慢请求或中断请求记录</div>
+          <div class="state-title">{{ EMPTY_STATE_A_TITLE }}</div>
           <div class="state-desc state-desc--wide">
-            本页仅记录时长 ≥ 慢阈值（{{ slowThresholdMs.toLocaleString('zh-CN') }} ms）或客户端中断的请求；正常速度请求不落库。若刚构造了慢请求，请放宽时间范围后重试。
+            {{ EMPTY_STATE_A_DESC(slowThresholdMs.toLocaleString('zh-CN')) }}
           </div>
           <el-button size="small" @click="handleReset">清空筛选并刷新</el-button>
         </div>
 
-        <!-- 空态 B · 按请求 ID 精确查询 404（FR-R6 / design §6.5：未命中原因 4 条 + 排查命令模板） -->
+        <!-- 空态 B · 按请求 ID 精确查询 404（FR-R6 / design §6.5；EXP-94 §3.4 A 新口径：5+条件条目 + 排查命令模板） -->
         <div v-else-if="tableState === 'emptyById'" class="state-block">
           <div class="state-icon state-icon--empty">
             <el-icon :size="22"><Search /></el-icon>
@@ -517,7 +690,7 @@ async function openRowDetail(id: string) {
             <span class="mono-text">{{ queriedMissId }}</span> ），可能原因：
           </div>
           <ul class="miss-reasons">
-            <li v-for="reason in REQUEST_ID_MISS_REASONS" :key="reason.title">
+            <li v-for="reason in missReasons" :key="reason.title">
               <el-icon :size="14" class="miss-icon"><WarningFilled /></el-icon>
               <span><strong>{{ reason.title }}</strong>：{{ reason.detail }}</span>
             </li>
@@ -584,7 +757,11 @@ async function openRowDetail(id: string) {
           </el-descriptions-item>
           <el-descriptions-item label="耗时" :span="2">
             <span class="tabular-nums">{{ formatDurationMs(drawerDetail.durationMs) }}</span>
-            <span v-if="drawerDetail.durationMs >= slowThresholdMs" class="slow-note">（≥ 慢阈值 {{ slowThresholdMs.toLocaleString('zh-CN') }} ms，故落库）</span>
+            <span v-if="drawerDetail.durationMs >= slowThresholdMs" class="slow-note">（≥ 慢阈值 {{ slowThresholdMs.toLocaleString('zh-CN') }} ms，满足慢请求落库条件）</span>
+          </el-descriptions-item>
+          <!-- EXP-94 D-94-02：落库原因（慢 / 中断 / 报错 / 多命中组合，前端按行数据折算） -->
+          <el-descriptions-item label="落库原因" :span="2">
+            <span :class="{ 'reason-text': persistReasonText !== '—（未达任何落库条件）' }">{{ persistReasonText }}</span>
           </el-descriptions-item>
           <el-descriptions-item v-if="drawerDetail.aborted && drawerDetail.trace && !drawerDetail.trace.truncated && drawerDetail.trace.abortedAtMs != null" label="中断耗时" :span="2">
             <span class="tabular-nums">abortedAtMs {{ drawerDetail.trace.abortedAtMs.toLocaleString('zh-CN') }} ms（客户端主动断开）</span>
@@ -594,7 +771,7 @@ async function openRowDetail(id: string) {
             <span class="mono-text">{{ drawerDetail.apiKeyId || '—' }}</span>
             <span class="text-muted">（脱敏 BR-3）</span>
           </el-descriptions-item>
-          <el-descriptions-item label="aborted" :span="2">{{ drawerDetail.aborted ? 'true → 落库' : 'false' }}</el-descriptions-item>
+          <el-descriptions-item label="aborted" :span="2">{{ drawerDetail.aborted ? 'true（满足中断请求落库条件）' : 'false' }}</el-descriptions-item>
           <el-descriptions-item label="结束时间" :span="2">
             <span class="tabular-nums">{{ formatDateTime(drawerDetail.finishedAt) }}</span>
           </el-descriptions-item>
@@ -625,10 +802,19 @@ async function openRowDetail(id: string) {
             <span>{{ TRACE_NO_DOWNSTREAM_TEXT }}</span>
           </div>
 
-          <!-- 「已关联」行：仅当 events 存在 task:vendor:dispatch（机器判定锚，design §6.6） -->
+          <!-- 「已关联」行：仅当 events 存在 task:vendor:dispatch（机器判定锚）时渲染并调 OBS-05 解析；
+               EXP-94 D-94-04 二态：命中 → 映射已落库 + 任务链接 + 反向页跳按钮；空数组 → 历史口径文案无按钮（EC-94-02） -->
           <div v-if="dispatchEvent" class="assoc-row">
             <span class="assoc-badge">{{ ASSOC_DISPATCH_BADGE }}</span>
-            <span>{{ assocText }}</span>
+            <div class="assoc-body">
+              <span>{{ assocPrefix }}；{{ assocTail }}</span>
+              <div v-if="assocState === 'mapped'" class="assoc-task-list">
+                <div v-for="t in assocTasks" :key="t.taskId" class="assoc-task-item">
+                  <span>任务 <strong class="mono-text">{{ t.taskId }}</strong>（{{ t.vendor }} · {{ t.taskKind || '—' }} · {{ mappingStatusText(t.status) }}<template v-if="t.startedAt"> · {{ formatDateTime(t.startedAt) }}</template>）</span>
+                  <el-button link type="primary" size="small" @click="jumpToTask(t.taskId)">{{ ASSOC_VIEW_TASK_BTN }}</el-button>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- 「下游链路说明」静态区块：时间线后恒渲染（design §6.6，内容全部来自常量） -->
@@ -696,6 +882,13 @@ async function openRowDetail(id: string) {
   margin-top: 2px;
   color: var(--el-color-primary);
   flex-shrink: 0;
+}
+
+/* EXP-94：报错落库参数行（meta.errorLog 实际生效值） */
+.banner-params {
+  display: inline-block;
+  margin-top: 5px;
+  color: var(--text-secondary);
 }
 
 .filter-bar {
@@ -1121,6 +1314,34 @@ async function openRowDetail(id: string) {
   font-weight: 700;
   color: var(--el-color-success);
   background: #ecfdf5;
+}
+
+/* EXP-94：「分发已确认」行主体（前缀文案 + 二态尾段 + 命中态任务链接列表） */
+.assoc-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.assoc-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.assoc-task-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.reason-text {
+  color: var(--el-color-primary);
+  font-weight: 600;
 }
 
 .slow-note {

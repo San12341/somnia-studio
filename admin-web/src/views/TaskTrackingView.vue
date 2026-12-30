@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -8,8 +9,27 @@ import {
   listMuseTasks,
   type MuseTaskItem,
 } from '@/api/musePool'
+import { getRequestTaskMapping } from '@/api/observability'
 import { listPlatformTaskLogs, type VendorCallLogItem } from '@/api/users'
+import {
+  TRIGGER_REQ_BLOCK_SUB,
+  TRIGGER_REQ_BLOCK_TITLE,
+  TRIGGER_REQ_ERROR_PREFIX,
+  TRIGGER_REQ_HISTORY_HINT,
+  TRIGGER_REQ_JUMP_BTN,
+  TRIGGER_REQ_JUMP_HINT,
+  TRIGGER_REQ_LOADING_TEXT,
+  TRIGGER_REQ_NOT_MAPPED_CHIP,
+  TRIGGER_REQ_NOT_MAPPED_HINT,
+  TRIGGER_REQ_NOT_MAPPED_TEXT,
+  TRIGGER_REQ_UNMAPPED_CHIP,
+  TRIGGER_REQ_UNMAPPED_TEXT,
+  TRIGGER_REQ_VENDOR_LABEL,
+} from '@/constants/observability'
 import { formatDateTime, formatDurationMs, formatJson } from '@/utils/format'
+
+const route = useRoute()
+const router = useRouter()
 
 const activeTab = ref<'muse' | 'vendor'>('muse')
 
@@ -117,6 +137,8 @@ const logFilter = reactive({
   status: '' as '' | 'running' | 'succeeded' | 'failed',
   taskKind: '',
   userId: '',
+  /** EXP-94（ui v4 N-6 / D-94-04）：Tab2「任务 ID」筛选——后端 /tasks/logs taskId 参数承载，反向跳转 query 预填入口 */
+  taskId: '',
   range: '' as '' | '24h' | '7d' | 'custom',
   since: '',
   until: '',
@@ -132,6 +154,7 @@ function buildLogQuery() {
   if (logFilter.status) query.status = logFilter.status
   if (logFilter.taskKind) query.taskKind = logFilter.taskKind
   if (logFilter.userId.trim()) query.userId = logFilter.userId.trim()
+  if (logFilter.taskId.trim()) query.taskId = logFilter.taskId.trim()
   if (logFilter.range === 'custom') {
     if (logFilter.since) query.createdFrom = new Date(logFilter.since).toISOString()
     if (logFilter.until) query.createdTo = new Date(logFilter.until).toISOString()
@@ -167,10 +190,44 @@ const drawerVisible = ref(false)
 const activeMuseTask = ref<MuseTaskItem | null>(null)
 const activeLog = ref<VendorCallLogItem | null>(null)
 
+/* ---- EXP-94（D-94-03 四态）：Tab1 muse 抽屉展开时调 OBS-06（source=muse）解析触发请求；
+   三形态语义分离（EC-94-04）：requestId 有值 / null 无 reason（历史无映射）/ reason=not_mapped（非平台链路）。
+   Tab2 vendor 抽屉直接消费 REUSE-06 行内 requestId 字段，不调 OBS-06（契约 §5-3） ---- */
+
+type MuseAssocState = 'idle' | 'loading' | 'resolved' | 'error'
+const museAssoc = reactive({
+  state: 'idle' as MuseAssocState,
+  requestId: null as string | null,
+  notMapped: false,
+  error: '',
+})
+let museAssocSeq = 0
+
+async function resolveMuseAssoc(taskId: string) {
+  const seq = ++museAssocSeq
+  museAssoc.state = 'loading'
+  museAssoc.requestId = null
+  museAssoc.notMapped = false
+  museAssoc.error = ''
+  try {
+    const res = await getRequestTaskMapping('muse', taskId)
+    // 抽屉已切换到其他任务时丢弃过期响应
+    if (seq !== museAssocSeq || activeMuseTask.value?.id !== taskId) return
+    museAssoc.state = 'resolved'
+    museAssoc.requestId = res.requestId ?? null
+    museAssoc.notMapped = res.reason === 'not_mapped'
+  } catch (err) {
+    if (seq !== museAssocSeq) return
+    museAssoc.state = 'error'
+    museAssoc.error = err instanceof Error ? err.message : '触发请求解析失败'
+  }
+}
+
 function openMuseTaskDrawer(task: MuseTaskItem) {
   activeMuseTask.value = task
   activeLog.value = null
   drawerVisible.value = true
+  void resolveMuseAssoc(task.id)
 }
 
 function openLogDrawer(log: VendorCallLogItem) {
@@ -179,11 +236,41 @@ function openLogDrawer(log: VendorCallLogItem) {
   drawerVisible.value = true
 }
 
+/* ========== EXP-94 双向跳转（D-94-03 / D-94-04，页跳形态） ========== */
+
+/** 正向：任务 → 请求。关闭抽屉 → 跳请求日志页并预填 requestId 自动检索（AC-94-8 ①） */
+function jumpToRequest(requestId: string) {
+  drawerVisible.value = false
+  void router.push({ name: 'monitoring-requests', query: { requestId } })
+}
+
+/* ---- 反向承接：monitoring-tasks?taskId=<id> 预填 Tab2「任务 ID」筛选并激活 Tab2（FR-94-13 / AC-94-10） ---- */
+
+function applyTaskIdQuery(v: unknown, opts: { fetch: boolean }) {
+  const tid = typeof v === 'string' ? v.trim() : ''
+  if (!tid) return
+  if (tid !== logFilter.taskId.trim()) {
+    logFilter.taskId = tid
+    logFilter.page = 1
+    activeTab.value = 'vendor'
+    if (opts.fetch) void loadVendorLogs()
+  } else {
+    // 同值预填（如刷新携带 query）：仅确保 Tab2 激活
+    activeTab.value = 'vendor'
+  }
+}
+
+watch(
+  () => route.query.taskId,
+  (v) => applyTaskIdQuery(v, { fetch: true }),
+)
+
 /* ========== Tab1 自动刷新 30s（document.hidden 暂停） ========== */
 
 let museTimer: ReturnType<typeof setInterval> | null = null
 
 onMounted(() => {
+  applyTaskIdQuery(route.query.taskId, { fetch: false })
   void loadMuseTasks()
   void loadVendorLogs()
   museTimer = setInterval(() => {
@@ -351,6 +438,19 @@ onUnmounted(() => {
                   clearable
                 />
               </div>
+              <!-- ★v94（N-4 页跳形态）：Tab2「任务 ID」筛选——后端 /tasks/logs taskId 参数承载，trace「查看任务详情」反向跳转的 query 预填入口 -->
+              <div class="filter-field">
+                <span class="filter-label">任务 ID</span>
+                <el-input
+                  v-model="logFilter.taskId"
+                  size="small"
+                  placeholder="tk_…"
+                  title="按任务 ID 精确过滤（支持跨页跳转 query 预填）"
+                  class="taskid-input"
+                  style="width: 140px"
+                  clearable
+                />
+              </div>
               <div class="filter-field">
                 <span class="filter-label">时间范围</span>
                 <el-select v-model="logFilter.range" size="small" style="width: 110px" clearable>
@@ -423,7 +523,9 @@ onUnmounted(() => {
 
             <div v-else class="state-block">
               <div class="state-title">暂无供应商调用记录</div>
-              <div class="state-desc">当前筛选范围内没有 vendor 调用。供应商调用在任务实际触发后写入 vendor_call_logs（保留 90 天）。</div>
+              <div class="state-desc">
+                当前筛选范围内没有 vendor 调用。供应商调用在任务实际触发后写入 vendor_call_logs（保留 90 天）。<template v-if="logFilter.taskId.trim()">任务 ID <span class="mono-text">{{ logFilter.taskId.trim() }}</span> 无匹配（★v94：预填 / 输入的 taskId 无命中由列表空态承接，可清空「任务 ID」筛选后重试）。</template>
+              </div>
               <el-button size="small" @click="searchVendorLogs">清空筛选并刷新</el-button>
             </div>
 
@@ -480,6 +582,47 @@ onUnmounted(() => {
             <span class="tabular-nums">{{ formatDateTime(activeMuseTask.created_at) }}</span>
           </el-descriptions-item>
         </el-descriptions>
+
+        <!-- ★v94 D-94-03「触发请求」区块：Tab1 展开时调 OBS-06（source=muse），四态渲染（EC-94-04 三态分离） -->
+        <div class="assoc-req">
+          <div class="assoc-req__head">{{ TRIGGER_REQ_BLOCK_TITLE }} <span class="assoc-req__sub">{{ TRIGGER_REQ_BLOCK_SUB }}</span></div>
+
+          <div v-if="museAssoc.state === 'loading'" class="assoc-req__row">
+            <span class="text-muted">{{ TRIGGER_REQ_LOADING_TEXT }}</span>
+          </div>
+
+          <div v-else-if="museAssoc.state === 'error'" class="assoc-req__row">
+            <span class="text-muted">{{ TRIGGER_REQ_ERROR_PREFIX }}（{{ museAssoc.error }}）</span>
+          </div>
+
+          <!-- ①② requestId 有值 → 「查看关联请求」恒可用（是否命中由请求页查询结果决定，不预判禁用） -->
+          <template v-else-if="museAssoc.state === 'resolved' && museAssoc.requestId">
+            <div class="assoc-req__row">
+              <span class="mono-text">{{ museAssoc.requestId }}</span>
+              <el-button type="primary" size="small" @click="jumpToRequest(museAssoc.requestId)">{{ TRIGGER_REQ_JUMP_BTN }}</el-button>
+            </div>
+            <div class="assoc-req__hint">{{ TRIGGER_REQ_JUMP_HINT }}</div>
+          </template>
+
+          <!-- ④ 非平台链路（not_mapped，合法业务响应非错误态，FR-94-11 / BR-94-7） -->
+          <template v-else-if="museAssoc.state === 'resolved' && museAssoc.notMapped">
+            <div class="assoc-req__row">
+              <span class="text-muted">{{ TRIGGER_REQ_UNMAPPED_TEXT }}</span>
+              <span class="assoc-chip">{{ TRIGGER_REQ_NOT_MAPPED_CHIP }}</span>
+            </div>
+            <div class="assoc-req__hint"><strong>{{ TRIGGER_REQ_NOT_MAPPED_TEXT }}</strong>：{{ TRIGGER_REQ_NOT_MAPPED_HINT }}</div>
+          </template>
+
+          <!-- ③ 历史无映射（null 无 reason ≠ not_mapped，语义不同须分别呈现，BR-94-7） -->
+          <template v-else-if="museAssoc.state === 'resolved'">
+            <div class="assoc-req__row">
+              <span class="text-muted">{{ TRIGGER_REQ_UNMAPPED_TEXT }}</span>
+              <span class="assoc-chip">{{ TRIGGER_REQ_UNMAPPED_CHIP }}</span>
+            </div>
+            <div class="assoc-req__hint">{{ TRIGGER_REQ_HISTORY_HINT }}</div>
+          </template>
+        </div>
+
         <div v-if="activeMuseTask.error || activeMuseTask.last_error">
           <div class="block-heading">原始错误（重试超期不覆盖）</div>
           <pre class="json-viewer">{{ activeMuseTask.error || activeMuseTask.last_error }}</pre>
@@ -513,6 +656,30 @@ onUnmounted(() => {
             <span class="tabular-nums">{{ formatDateTime(activeLog.createdAt) }}</span>
           </el-descriptions-item>
         </el-descriptions>
+
+        <!-- ★v94 D-94-03：Tab2 直接消费 REUSE-06 行内 requestId 字段（契约 §5-3，不调 OBS-06）；
+             null → 灰色「未关联」态、不渲染可点按钮（AC-94-8 ③ 历史文案） -->
+        <div class="assoc-req">
+          <div class="assoc-req__head">{{ TRIGGER_REQ_BLOCK_TITLE }} <span class="assoc-req__sub">{{ TRIGGER_REQ_VENDOR_LABEL }}</span></div>
+
+          <!-- ①② requestId 有值 → 按钮恒可用（未落库时由请求页「按 ID 无命中」引导承接） -->
+          <template v-if="activeLog.requestId">
+            <div class="assoc-req__row">
+              <span class="mono-text">{{ activeLog.requestId }}</span>
+              <el-button type="primary" size="small" @click="jumpToRequest(activeLog.requestId)">{{ TRIGGER_REQ_JUMP_BTN }}</el-button>
+            </div>
+            <div class="assoc-req__hint">{{ TRIGGER_REQ_JUMP_HINT }}</div>
+          </template>
+
+          <!-- ③ null → 历史无映射态（灰色，无按钮） -->
+          <template v-else>
+            <div class="assoc-req__row">
+              <span class="text-muted">{{ TRIGGER_REQ_UNMAPPED_TEXT }}</span>
+              <span class="assoc-chip">{{ TRIGGER_REQ_UNMAPPED_CHIP }}</span>
+            </div>
+            <div class="assoc-req__hint">{{ TRIGGER_REQ_HISTORY_HINT }}</div>
+          </template>
+        </div>
         <div>
           <div class="block-heading">payload 摘要</div>
           <pre class="json-viewer">{{ formatJson(activeLog.requestPayload) }}</pre>
@@ -667,5 +834,64 @@ onUnmounted(() => {
   font-size: 13px;
   font-weight: 700;
   margin-bottom: 6px;
+}
+
+/* ★v94 Tab2「任务 ID」筛选输入（等宽字体，与请求 ID 输入一致） */
+.taskid-input :deep(input) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+}
+
+/* ★v94「触发请求」区块（D-94-03 四态；视觉沿用 EXP-92 assoc-row 家族 token） */
+.assoc-req {
+  border: 1px solid var(--obs-assoc-border);
+  background: var(--obs-assoc-bg);
+  border-radius: 10px;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.assoc-req__head {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.assoc-req__sub {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.assoc-req__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+
+.assoc-req__hint {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.7;
+}
+
+.assoc-chip {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--obs-unknown);
+  background: var(--obs-unknown-bg);
+  white-space: nowrap;
 }
 </style>
