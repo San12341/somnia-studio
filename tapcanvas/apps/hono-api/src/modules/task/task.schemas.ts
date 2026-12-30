@@ -189,6 +189,8 @@ export const VendorCallLogSchema = z.object({
 	userName: z.string().nullable().optional(),
 	taskKind: z.string().nullable().optional(),
 	status: VendorCallLogStatusSchema,
+	// EXP-94 Δ4（REUSE-06 增量，api-contract §3.4）：触发请求 ID（历史行 null）
+	requestId: z.string().nullable().optional(),
 	startedAt: z.string().nullable().optional(),
 	finishedAt: z.string().nullable().optional(),
 	durationMs: z.number().nullable().optional(),

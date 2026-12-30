@@ -3,6 +3,11 @@ import type { AppContext } from "../types";
 import { appendTraceEvent, ensureRequestId, getTraceSnapshot, initTrace } from "../trace";
 import { insertApiRequestLog, stringifyTraceJson } from "../modules/observability/request-logs.repo";
 import { incrementRequestMetrics, resolveSlowThresholdMs } from "../modules/observability/request-metrics";
+import {
+	incrementErrorLogCounter,
+	readErrorLogPolicy,
+	shouldPersistError,
+} from "../modules/observability/error-log-policy";
 
 const DEFAULT_HEARTBEATS_MS = [30_000, 120_000, 600_000, 1_800_000];
 
@@ -167,7 +172,40 @@ export async function requestTraceMiddleware(c: AppContext, next: Next) {
 		}
 
 		// Persist detailed trace to DB only for slow or aborted requests (write budget)
-		if (aborted || isSlow) {
+		// EXP-94 改进点 1：新增第三类——status≥400 报错请求（三道闸：开关 → status →
+		// 采样[B' 豁免仅跳过 4xx 采样] → 限频）。aborted/slow 请求无条件落库、不受采样
+		// 与限频影响（维持现状）；限频超限丢弃落库但 stdout log_budget_dropped 留痕。
+		let persistErrorAllowed = false;
+		if (!aborted && !isSlow && status !== null && status >= 400) {
+			const decision = shouldPersistError({
+				status,
+				requestId,
+				policy: readErrorLogPolicy(c.env as Record<string, unknown> | null),
+				exempt4xxSampling: c.get("errorLogSamplingExempt") === true,
+				nowMs: Date.now(),
+			});
+			if (decision.persist) {
+				persistErrorAllowed = true;
+			} else if (decision.reason === "rate_limited") {
+				emitTraceLog({
+					ts: nowIso,
+					type: "request_trace",
+					event: "log_budget_dropped",
+					requestId,
+					method,
+					path,
+					status,
+					stage: snap.stage,
+				});
+				try {
+					incrementErrorLogCounter("dropped", Date.now());
+				} catch {
+					// 永不影响请求
+				}
+			}
+		}
+
+		if (aborted || isSlow || persistErrorAllowed) {
 			const traceJson = stringifyTraceJson({
 				...(abortedAtMs ? { abortedAtMs: Math.max(0, abortedAtMs - startedAtMs) } : {}),
 				stage: snap.stage,
@@ -200,6 +238,12 @@ export async function requestTraceMiddleware(c: AppContext, next: Next) {
 					path,
 					message: err?.message || String(err),
 				});
+				// EXP-94 NB-2：落库失败观测计数（任何落库类型；fire-and-forget，失败静默）
+				try {
+					incrementErrorLogCounter("persistfail", Date.now());
+				} catch {
+					// 永不影响请求
+				}
 			}
 		}
 	}

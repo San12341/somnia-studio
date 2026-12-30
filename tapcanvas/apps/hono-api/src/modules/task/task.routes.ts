@@ -173,6 +173,10 @@ taskRouter.post("/", async (c) => {
 		normalizeImageEditRequestKind(payload.request),
 	) as typeof payload.request;
 
+	// EXP-94 改进点 1（B' 豁免，EC-94-06）：同步 /tasks 流为任务创建上下文请求，
+	// 置位豁免标记——豁免 4xx 采样判定、不豁免限频（api-contract §3.1 B' 口径）。
+	c.set("errorLogSamplingExempt", true);
+
 	let result = await runGenericTaskForVendor(c, userId, vendor, req);
 
 	result = await maybeWrapSyncImageResultAsStoredTask(c as any, userId, {
@@ -290,6 +294,8 @@ taskRouter.get("/logs", async (c) => {
 			userName: r.user_name ?? null,
 			taskKind: r.task_kind ?? null,
 			status: r.status,
+			// EXP-94 Δ4（REUSE-06 增量，api-contract §3.4）：触发请求 ID（历史行 null）
+			requestId: r.request_id ?? null,
 			startedAt: r.started_at ?? null,
 			finishedAt: r.finished_at ?? null,
 			durationMs:

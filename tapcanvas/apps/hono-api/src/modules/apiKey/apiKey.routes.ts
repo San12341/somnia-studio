@@ -2051,7 +2051,14 @@ export async function runPublicTask(
 			apiKeyId: optionalContextString(c.get("apiKeyId")),
 			enqueuedAt: asyncNowIso,
 		};
-		const registered = await registerAsyncImageTask(c.env, queueJob);
+		// EXP-94 改进点 2（api-contract §4 #1）：同步注册点（真实请求 context）取
+		// requestId 传入，写入 task_statuses 契约行（worker 读回源）。
+		// EXP-94 改进点 1（B' 豁免，EC-94-06）：任务创建上下文请求置位豁免标记——
+		// 豁免 4xx 采样判定、不豁免限频；worker 请求不置位、不自豁免。
+		c.set("errorLogSamplingExempt", true);
+		const registered = await registerAsyncImageTask(c.env, queueJob, {
+			triggerRequestId: optionalContextString(c.get("requestId")),
+		});
 		const dispatchOutcome = await dispatchAsyncImageTask(c.env, registered.contract);
 		if (dispatchOutcome === "waiting" || dispatchOutcome === "failed") {
 			console.warn("[async-image] durable dispatch deferred", {

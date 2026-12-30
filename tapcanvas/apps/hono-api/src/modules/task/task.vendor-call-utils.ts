@@ -19,6 +19,22 @@ function normalizeOptionalString(value: unknown): string | null {
 	return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+/**
+ * EXP-94 改进点 2（api-contract §4 #3 取值不变量）：解析写入 vendor 行 request_id
+ * 的合法取值——仅允许 ① worker 显式读回值（executeTaskWithWorkerContext 读回
+ * task_statuses 后置位；null 亦为显式声明，诚实降级），或 ② 真实请求 context 的
+ * requestId。synthetic 值（`async-image:{taskId}`、agent continuation 合成 ID 等）
+ * 禁止写入：worker 路径经 taskTriggerRequestId 显式置位短路，synthetic requestId
+ * 不落入取值链。
+ */
+export function resolveTaskTriggerRequestId(c: AppContext): string | null {
+	const explicit = c.get("taskTriggerRequestId");
+	if (explicit === null) return null; // worker 显式声明无映射 → 诚实 NULL
+	const explicitTrimmed = normalizeOptionalString(explicit);
+	if (explicitTrimmed) return explicitTrimmed;
+	return normalizeOptionalString(c.get("requestId"));
+}
+
 function readRecord(value: unknown): Record<string, unknown> | null {
 	return typeof value === "object" && value !== null && !Array.isArray(value)
 		? value as Record<string, unknown>
@@ -90,6 +106,7 @@ async function recordVendorCallStarted(
 			vendor: input.vendor,
 			taskId: input.taskId,
 			taskKind: input.taskKind ?? null,
+			requestId: resolveTaskTriggerRequestId(c),
 			nowIso,
 		});
 	} catch (err: any) {
@@ -126,6 +143,7 @@ async function recordVendorCallFinal(
 				Number.isFinite(input.durationMs)
 					? Math.max(0, Math.round(input.durationMs))
 					: null,
+			requestId: resolveTaskTriggerRequestId(c),
 			nowIso,
 		});
 	} catch (err: any) {
@@ -156,6 +174,7 @@ export async function recordVendorCallPayloads(
 			taskKind: input.taskKind ?? null,
 			request: input.request,
 			upstreamResponse: input.upstreamResponse,
+			requestId: resolveTaskTriggerRequestId(c),
 			nowIso,
 		});
 	} catch (err: any) {

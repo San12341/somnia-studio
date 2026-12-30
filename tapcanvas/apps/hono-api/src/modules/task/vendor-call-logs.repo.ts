@@ -35,6 +35,13 @@ export type VendorCallLogUpsertInput = {
 	status: VendorCallLogStatus;
 	errorMessage?: string | null;
 	durationMs?: number | null;
+	/**
+	 * EXP-94 改进点 2（api-contract §4 #2）：触发请求 ID。仅出现在 upsert 的 create
+	 * 分支（行创建方 = 实际执行方：同步流持真请求 context、异步流由 worker 读回后
+	 * 创建）；update 分支一律不含该列 → 一经写入永不被覆盖（BR-94-6）。
+	 * synthetic 值禁止传入。
+	 */
+	requestId?: string | null;
 	nowIso: string;
 };
 
@@ -53,6 +60,8 @@ export type VendorCallLogRow = {
 	error_message: string | null;
 	request_json: string | null;
 	response_json: string | null;
+	// EXP-94 改进点 2：触发请求 ID（历史行为 NULL）
+	request_id: string | null;
 	created_at: string;
 	updated_at: string;
 };
@@ -287,6 +296,7 @@ function toRow(v: {
 	error_message: string | null;
 	request_json: string | null;
 	response_json: string | null;
+	request_id?: string | null;
 	created_at: string;
 	updated_at: string;
 }): VendorCallLogRow {
@@ -305,6 +315,7 @@ function toRow(v: {
 		error_message: v.error_message,
 		request_json: v.request_json,
 		response_json: v.response_json,
+		request_id: v.request_id ?? null,
 		created_at: v.created_at,
 		updated_at: v.updated_at,
 	};
@@ -358,6 +369,7 @@ export async function upsertVendorCallLogStarted(
 			error_message: null,
 			request_json: null,
 			response_json: null,
+			request_id: input.requestId ?? null,
 			created_at: nowIso,
 			updated_at: nowIso,
 		},
@@ -438,6 +450,7 @@ export async function upsertVendorCallLogFinal(
 			error_message: errorMessage,
 			request_json: null,
 			response_json: null,
+			request_id: input.requestId ?? null,
 			created_at: nowIso,
 			updated_at: nowIso,
 		},
@@ -462,6 +475,8 @@ export async function upsertVendorCallLogPayloads(
 		taskKind?: string | null;
 		request?: unknown;
 		upstreamResponse?: unknown;
+		/** EXP-94 改进点 2：仅 create 分支写入；update 分支一律不含该列（api-contract §4 #2） */
+		requestId?: string | null;
 		nowIso: string;
 	},
 ): Promise<void> {
@@ -506,6 +521,7 @@ export async function upsertVendorCallLogPayloads(
 			error_message: null,
 			request_json: requestJson,
 			response_json: responseJson,
+			request_id: input.requestId ?? null,
 			created_at: nowIso,
 			updated_at: nowIso,
 		},
@@ -726,6 +742,7 @@ export async function listVendorCallLogsPage(
 				ranked.error_message,
 				ranked.request_json,
 				ranked.response_json,
+				ranked.request_id,
 				ranked.first_created_at AS created_at,
 				GREATEST(
 					ranked.last_updated_at,

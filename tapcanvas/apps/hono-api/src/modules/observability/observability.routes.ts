@@ -15,6 +15,16 @@ import {
 	readRequestMetricsSeries,
 	resolveSlowThresholdMs,
 } from "./request-metrics";
+import {
+	readErrorLogPolicy,
+	readRecentErrorLogCounts,
+	toErrorLogMetaView,
+} from "./error-log-policy";
+import {
+	listTasksByRequestId,
+	resolveRequestIdByMuseTaskId,
+	resolveRequestIdByVendorTaskId,
+} from "./task-mapping.repo";
 
 /**
  * EXP-92 /admin/observability 路由组（design §5 / api-contract §2.1）。
@@ -426,12 +436,28 @@ observabilityRouter.get("/request-logs", async (c) => {
 		apiKeyId: row.api_key_id,
 	}));
 
+	// EXP-94 Δ1（OBS-03 增量，api-contract §3.1）：meta 增补 errorLog——前三项为当前
+	// 生效配置值（EC-94-01：sampleRate4xx 输出 0-1 小数），后两项为最近 60 分钟观测
+	// 计数聚合（Redis 分钟桶求和；未配置/读失败恒 0，诚实降级非错误态）。
+	const errorLogPolicy = readErrorLogPolicy((c.env as Record<string, unknown>) ?? null);
+	const errorLogMetaView = toErrorLogMetaView(errorLogPolicy);
+	const { droppedRecent, persistFailedRecent } = await readRecentErrorLogCounts();
+
 	return c.json({
 		items,
 		page: pageParsed.value,
 		pageSize: pageSizeParsed.value,
 		total: result.total,
-		meta: { slowThresholdMs },
+		meta: {
+			slowThresholdMs,
+			errorLog: {
+				enabled: errorLogMetaView.enabled,
+				sampleRate4xx: errorLogMetaView.sampleRate4xx,
+				rateLimitPerMin: errorLogMetaView.rateLimitPerMin,
+				droppedRecent,
+				persistFailedRecent,
+			},
+		},
 	});
 });
 
@@ -448,4 +474,40 @@ observabilityRouter.get("/request-logs/:id", async (c) => {
 		return c.json({ error: "未找到该请求日志", code: "request_log_not_found" }, 404);
 	}
 	return c.json(detail);
+});
+
+// —— EXP-94 OBS-05 按 requestId 精查任务映射（api-contract §3.2）——
+
+observabilityRouter.get("/tasks/by-request/:requestId", async (c) => {
+	const requestId = c.req.param("requestId");
+	if (!requestId) {
+		// 防御性定义（路径参数缺失，续 OBS-04 口径）；正常路由不缺参
+		return c.json({ error: "Invalid request", code: "invalid_request" }, 400);
+	}
+	const tasks = await listTasksByRequestId(requestId);
+	// EC-94-02：恒 200——空数组即「无映射」诚实态（历史行 request_id 为 NULL），
+	// 不使用 404（与 OBS-04 的 404 语义刻意不同）
+	return c.json({ tasks });
+});
+
+// —— EXP-94 OBS-06 按 taskId 解析触发 requestId（api-contract §3.3）——
+
+observabilityRouter.get("/requests/by-task", async (c) => {
+	const source = c.req.query("source");
+	const taskId = c.req.query("taskId");
+	// EC-94-04 前置校验：source 非法枚举 / taskId 缺失 → 400 invalid_query
+	if (source !== "muse" && source !== "vendor") return invalidQuery(c);
+	if (!taskId) return invalidQuery(c);
+
+	const resolved = source === "vendor"
+		? { mapped: true, requestId: await resolveRequestIdByVendorTaskId(taskId) }
+		: await resolveRequestIdByMuseTaskId(taskId);
+
+	if (!resolved.mapped) {
+		// 形态三：muse tid 在 vendor_task_refs 无 pid 记录（非平台链路触发）→
+		// not_mapped 为业务字段值（HTTP 200），不是 HTTP 错误（BR-94-7）
+		return c.json({ requestId: null, reason: "not_mapped" });
+	}
+	// 形态一（命中）/ 形态二（映射列 NULL，历史任务——无 reason 字段）
+	return c.json({ requestId: resolved.requestId });
 });

@@ -7,6 +7,9 @@ export type TaskStatusRow = {
 	user_id: string | null;
 	status: string;
 	data: string | null;
+	// EXP-94 改进点 2：触发请求 ID（仅真实请求 context 的行创建点写入一次；
+	// worker/合成 context 创建的行保持 NULL，历史行 NULL 即「无映射」）
+	request_id: string | null;
 	created_at: string;
 	updated_at: string;
 	completed_at: string | null;
@@ -28,6 +31,13 @@ export async function upsertTaskStatus(
 		userId?: string | null;
 		status: string;
 		data?: unknown;
+		/**
+		 * EXP-94 改进点 2（api-contract §4 #1）：触发请求 ID。仅在真实请求 context 的
+		 * 行创建点传入；create 分支一次写入，update 分支一律不带该列（BR-94-6：一经
+		 * 写入不被覆盖）。worker/合成 context 调用方不传 → 创建行为 NULL。
+		 * synthetic 值禁止传入。
+		 */
+		requestId?: string | null;
 		completedAt?: string | null;
 		nowIso: string;
 	},
@@ -58,6 +68,7 @@ export async function upsertTaskStatus(
 			user_id: input.userId ?? null,
 			status: input.status,
 			data,
+			request_id: input.requestId ?? null,
 			created_at: input.nowIso,
 			updated_at: input.nowIso,
 			completed_at: input.completedAt ?? null,
@@ -85,6 +96,8 @@ export async function createTaskStatusIfAbsent(
 		userId?: string | null;
 		status: string;
 		data?: unknown;
+		/** EXP-94 改进点 2（api-contract §4 #1）：仅真实请求 context 的创建点传入；synthetic 禁止 */
+		requestId?: string | null;
 		nowIso: string;
 	},
 ): Promise<boolean> {
@@ -104,6 +117,7 @@ export async function createTaskStatusIfAbsent(
 				user_id: input.userId ?? null,
 				status: input.status,
 				data,
+				request_id: input.requestId ?? null,
 				created_at: input.nowIso,
 				updated_at: input.nowIso,
 				completed_at: null,

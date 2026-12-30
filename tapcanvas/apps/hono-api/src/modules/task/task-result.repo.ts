@@ -188,6 +188,12 @@ export async function createTaskResultWithDurableDispatch(
 			status: "waiting";
 			data: unknown;
 		};
+		/**
+		 * EXP-94 改进点 2（api-contract §4 #1）：触发请求 ID，写入 task_statuses.create
+		 * （契约行一次写入）。仅真实请求 context 的注册点传入；worker/合成 context 不传
+		 * → NULL；synthetic 值禁止传入。
+		 */
+		requestId?: string | null;
 	},
 ): Promise<void> {
 	await ensureTaskResultsSchema(db);
@@ -225,6 +231,7 @@ export async function createTaskResultWithDurableDispatch(
 				user_id: userId,
 				status: input.dispatch.status,
 				data: dispatchJson,
+				request_id: input.requestId ?? null,
 				created_at: input.result.nowIso,
 				updated_at: input.result.nowIso,
 				completed_at: null,

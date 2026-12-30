@@ -10,6 +10,7 @@ import {
 	upsertTaskResult,
 } from "./task-result.repo";
 import {
+	getTaskStatusByIdentity,
 	listTaskStatusesByProvider,
 	requeueStaleClaimedTaskStatuses,
 	tryClaimTaskStatus,
@@ -227,6 +228,14 @@ export function buildAsyncImageFailedResult(
 export async function registerAsyncImageTask(
 	env: WorkerEnv,
 	job: AsyncImageQueueJob,
+	options?: {
+		/**
+		 * EXP-94 改进点 2（api-contract §4 #1）：同步注册点（真实请求 context）取
+		 * c.get("requestId") 传入，写入 task_statuses 契约行（worker 读回源）。
+		 * worker/合成 context 调用方不传 → NULL；synthetic 值禁止传入。
+		 */
+		triggerRequestId?: string | null;
+	},
 ): Promise<Readonly<{
 	result: TaskResultDto;
 	contract: AsyncImageDispatchContractV1;
@@ -248,6 +257,7 @@ export async function registerAsyncImageTask(
 			status: "waiting",
 			data: contract,
 		},
+		requestId: options?.triggerRequestId ?? null,
 	});
 	return { result, contract };
 }
@@ -409,6 +419,25 @@ export async function sweepAsyncImageDispatches(input: {
 	return { scanned: rows.length, dispatched, waiting, failed, invalid, recoveredClaims };
 }
 
+async function readbackAsyncImageTriggerRequestId(
+	env: WorkerEnv,
+	taskId: string,
+): Promise<string | null> {
+	// EXP-94 改进点 2（api-contract §4 #4 读回时序不变量）：worker 执行必晚于注册
+	// 事务提交（defer/恢复/重试均基于已落库的 waiting 契约行），读回必命中；
+	// 读回失败/缺列 → null 诚实降级，不做兜底猜测。
+	try {
+		const contractRow = await getTaskStatusByIdentity(env.DB, {
+			taskId,
+			provider: ASYNC_IMAGE_DISPATCH_PROVIDER,
+		});
+		const requestId = contractRow?.request_id;
+		return typeof requestId === "string" && requestId.trim() ? requestId.trim() : null;
+	} catch {
+		return null;
+	}
+}
+
 async function executeTaskWithWorkerContext(
 	env: WorkerEnv,
 	job: AsyncImageQueueJob,
@@ -424,13 +453,17 @@ async function executeTaskWithWorkerContext(
 		c.set("publicApi", true);
 		c.set("routingTaskKind", job.request.kind);
 		c.set("requestId", `async-image:${job.taskId}`);
+		// EXP-94：worker 读回值经 options 显式传递（含 null 显式声明无映射）——
+		// synthetic requestId（async-image:{taskId}）保留仅作 worker 自身日志语义，
+		// 不落入 request_id 取值链（api-contract §4 #3 取值不变量）。
+		const triggerRequestId = await readbackAsyncImageTriggerRequestId(env, job.taskId);
 		try {
 			taskResult = await runGenericTaskForVendor(
 				c,
 				job.userId,
 				ASYNC_IMAGE_VENDOR,
 				job.request,
-				{ forceTaskId: job.taskId },
+				{ forceTaskId: job.taskId, triggerRequestId },
 			);
 			return c.body(null, 204);
 		} catch (error) {

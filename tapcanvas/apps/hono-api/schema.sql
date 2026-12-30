@@ -519,6 +519,11 @@ CREATE INDEX IF NOT EXISTS idx_task_statuses_provider_status_created
 CREATE INDEX IF NOT EXISTS idx_task_statuses_provider_status_updated
 	ON task_statuses(provider, status, updated_at);
 
+-- EXP-94 改进点 2（design §3.2/§6）：任务落库冗余存触发 requestId（两段式写入规约——
+-- 仅真实请求 context 的行创建点写入一次；worker/合成 context 创建的行保持 NULL）。
+ALTER TABLE task_statuses ADD COLUMN IF NOT EXISTS request_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_task_statuses_request_id ON task_statuses(request_id);
+
 -- Immutable, version-pinned workflow plugin manifests. A manifest never grants
 -- authority by itself; workflow_plugin_admissions is the independent host decision.
 CREATE TABLE IF NOT EXISTS workflow_plugin_versions (
@@ -1073,6 +1078,11 @@ CREATE INDEX IF NOT EXISTS idx_vendor_api_call_logs_status ON vendor_api_call_lo
 ALTER TABLE vendor_api_call_logs ADD COLUMN IF NOT EXISTS request_json TEXT;
 ALTER TABLE vendor_api_call_logs ADD COLUMN IF NOT EXISTS response_json TEXT;
 
+-- EXP-94 改进点 2（design §3.2/§6）：vendor 行 request_id 仅由 upsert create 分支写入
+-- （行创建方 = 实际执行方），update 分支一律不带该列 → 一经写入永不被覆盖（BR-94-6）。
+ALTER TABLE vendor_api_call_logs ADD COLUMN IF NOT EXISTS request_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_vendor_api_call_logs_request_id ON vendor_api_call_logs(request_id);
+
 -- API request logs (slow/aborted requests; debug tracing)
 CREATE TABLE IF NOT EXISTS api_request_logs (
 	id TEXT PRIMARY KEY,
@@ -1094,6 +1104,9 @@ CREATE TABLE IF NOT EXISTS api_request_logs (
 CREATE INDEX IF NOT EXISTS idx_api_request_logs_started_at ON api_request_logs(started_at);
 CREATE INDEX IF NOT EXISTS idx_api_request_logs_path_started_at ON api_request_logs(path, started_at);
 CREATE INDEX IF NOT EXISTS idx_api_request_logs_user_started_at ON api_request_logs(user_id, started_at);
+
+-- EXP-94 改进点 1（design §6，NB-3）：statusClass 筛选由复合索引支撑（KPI-94-3 P95 不退化）
+CREATE INDEX IF NOT EXISTS idx_api_request_logs_status_started_at ON api_request_logs(status, started_at);
 
 -- Prompt evolution task center (history + runtime policy)
 CREATE TABLE IF NOT EXISTS prompt_evolution_runs (

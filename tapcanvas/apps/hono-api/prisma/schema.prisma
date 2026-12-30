@@ -948,6 +948,8 @@ model task_statuses {
   created_at   String
   updated_at   String
   completed_at String?
+  // EXP-94 改进点 2：触发请求 ID（仅真实请求 context 的行创建点写入一次；历史行/worker 创建行为 NULL）
+  request_id   String?
   users        users?  @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@unique([task_id, provider])
@@ -955,6 +957,7 @@ model task_statuses {
   @@index([provider, status, created_at], map: "idx_task_statuses_provider_status_created")
   @@index([provider, status, updated_at], map: "idx_task_statuses_provider_status_updated")
   @@index([status], map: "idx_task_statuses_status")
+  @@index([request_id], map: "idx_task_statuses_request_id")
   @@index([user_id, provider], map: "idx_task_statuses_user_provider")
 }
 
@@ -1336,11 +1339,14 @@ model vendor_api_call_logs {
   updated_at    String
   request_json  String?
   response_json String?
+  // EXP-94 改进点 2：触发请求 ID（仅 upsert create 分支写入一次；update 一律不带该列；历史行 NULL）
+  request_id    String?
   users         users   @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@id([user_id, vendor, task_id])
   @@index([finished_at], map: "idx_vendor_api_call_logs_finished_at")
   @@index([status], map: "idx_vendor_api_call_logs_status")
+  @@index([request_id], map: "idx_vendor_api_call_logs_request_id")
   @@index([vendor, finished_at], map: "idx_vendor_api_call_logs_vendor_finished_at")
 }
 
