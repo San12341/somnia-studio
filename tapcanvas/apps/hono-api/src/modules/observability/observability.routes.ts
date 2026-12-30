@@ -16,7 +16,7 @@ import {
 	resolveSlowThresholdMs,
 } from "./request-metrics";
 import {
-	readErrorLogPolicy,
+	readErrorLogPolicyWithNodeFallback,
 	readRecentErrorLogCounts,
 	toErrorLogMetaView,
 } from "./error-log-policy";
@@ -439,7 +439,11 @@ observabilityRouter.get("/request-logs", async (c) => {
 	// EXP-94 Δ1（OBS-03 增量，api-contract §3.1）：meta 增补 errorLog——前三项为当前
 	// 生效配置值（EC-94-01：sampleRate4xx 输出 0-1 小数），后两项为最近 60 分钟观测
 	// 计数聚合（Redis 分钟桶求和；未配置/读失败恒 0，诚实降级非错误态）。
-	const errorLogPolicy = readErrorLogPolicy((c.env as Record<string, unknown>) ?? null);
+	// DEF-94-01：Node 形态（createNodeWorkerEnv 选定键投影不含 REQUEST_LOG_* 三键）
+	// 必须值级回退 process.env；与 requestTrace 落库中间件共用同一读取函数（口径一致）。
+	const errorLogPolicy = readErrorLogPolicyWithNodeFallback(
+		(c.env as Record<string, unknown>) ?? null,
+	);
 	const errorLogMetaView = toErrorLogMetaView(errorLogPolicy);
 	const { droppedRecent, persistFailedRecent } = await readRecentErrorLogCounts();
 

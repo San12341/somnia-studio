@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const pipeline = {
 	hincrby: vi.fn(),
@@ -20,6 +20,7 @@ import {
 	errorLogCounterBucketKey,
 	incrementErrorLogCounter,
 	readErrorLogPolicy,
+	readErrorLogPolicyWithNodeFallback,
 	readRecentErrorLogCounts,
 	resetErrorLogRateLimiter,
 	shouldPersistError,
@@ -252,5 +253,78 @@ describe("观测计数 Redis 分钟桶（NB-2）", () => {
 		pipeline.exec.mockRejectedValueOnce(new Error("redis unreachable"));
 		const counts = await readRecentErrorLogCounts({ nowMs: Date.now(), redis: redis as never });
 		expect(counts).toEqual({ droppedRecent: 0, persistFailedRecent: 0 });
+	});
+});
+
+// —— DEF-94-01 回归：Node env 布线层（Tester 报告 §5 建议方案 ①）——
+// createNodeWorkerEnv()（node-env.ts）为选定键投影（无 ...process.env 兜底展开），
+// 产物不含 REQUEST_LOG_* 三键；调用点此前对象级传 c.env 使 process.env 回退永不
+// 触发，三键在 Node 部署形态全部失效。修复后两处调用点（OBS-03 meta / requestTrace
+// 落库）共用 readErrorLogPolicyWithNodeFallback 值级回退（与 resolveSlowThresholdMs
+// 同法）。本组测试以「createNodeWorkerEnv 产物形态」（非空投影对象、不含三键）注入，
+// 断言三键回退生效，防同类缺口再漏测。
+describe("readErrorLogPolicyWithNodeFallback（DEF-94-01 回归：Node env 布线层）", () => {
+	/** 模拟 createNodeWorkerEnv() 产物形态：非空对象、选定键投影、不含三键 */
+	const NODE_WORKER_ENV_SHAPE = {
+		DB: {},
+		JWT_SECRET: "dev-secret",
+		REDIS_URL: "redis://127.0.0.1:6379",
+		NODE_ENV: "test",
+	};
+
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	it("投影产物形态（不含三键）+ process.env 注入 → 三键值级回退全部生效", () => {
+		vi.stubEnv("REQUEST_LOG_ERROR_ENABLED", "false");
+		vi.stubEnv("REQUEST_LOG_4XX_SAMPLE_RATE", "0");
+		vi.stubEnv("REQUEST_LOG_ERROR_RATE_LIMIT_PER_MIN", "5");
+		const policy = readErrorLogPolicyWithNodeFallback(NODE_WORKER_ENV_SHAPE);
+		expect(policy).toEqual({
+			enabled: false,
+			sampleRate4xxPercent: 0,
+			rateLimitPerMin: 5,
+		});
+	});
+
+	it("投影产物显式含三键（云形态/未来扩清单）→ c.env 值优先于 process.env", () => {
+		vi.stubEnv("REQUEST_LOG_4XX_SAMPLE_RATE", "0");
+		const policy = readErrorLogPolicyWithNodeFallback({
+			...NODE_WORKER_ENV_SHAPE,
+			REQUEST_LOG_4XX_SAMPLE_RATE: "50",
+		});
+		expect(policy.sampleRate4xxPercent).toBe(50);
+	});
+
+	it("两处均未配置 → G1 定稿默认档（enabled=true / 25 / 120）", () => {
+		const policy = readErrorLogPolicyWithNodeFallback(NODE_WORKER_ENV_SHAPE);
+		expect(policy).toEqual({
+			enabled: ERROR_LOG_ENABLED_DEFAULT,
+			sampleRate4xxPercent: ERROR_LOG_4XX_SAMPLE_RATE_DEFAULT_PERCENT,
+			rateLimitPerMin: ERROR_LOG_RATE_LIMIT_PER_MIN_DEFAULT,
+		});
+	});
+
+	it("c.env 值为空串 → 视为未配置回退默认（isUnset 语义跨回退层一致）", () => {
+		vi.stubEnv("REQUEST_LOG_ERROR_ENABLED", "");
+		const policy = readErrorLogPolicyWithNodeFallback({
+			...NODE_WORKER_ENV_SHAPE,
+			REQUEST_LOG_ERROR_ENABLED: "",
+		});
+		expect(policy.enabled).toBe(true);
+	});
+
+	it("meta 视图联动：注入 sampleRate=0 → EC-94-01 输出 0（采样全关可自证）", () => {
+		vi.stubEnv("REQUEST_LOG_4XX_SAMPLE_RATE", "0");
+		const policy = readErrorLogPolicyWithNodeFallback(NODE_WORKER_ENV_SHAPE);
+		expect(toErrorLogMetaView(policy).sampleRate4xx).toBe(0);
+	});
+
+	it("根因固化：readErrorLogPolicy（对象级）在投影形态下不回退 process.env——调用点禁止改回旧函数", () => {
+		vi.stubEnv("REQUEST_LOG_ERROR_ENABLED", "false");
+		const policy = readErrorLogPolicy(NODE_WORKER_ENV_SHAPE);
+		// 原缺陷形态复现：非空 c.env 使对象级回退永不触发 → 恒默认档
+		expect(policy.enabled).toBe(true);
 	});
 });

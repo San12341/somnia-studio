@@ -5,7 +5,7 @@ import { insertApiRequestLog, stringifyTraceJson } from "../modules/observabilit
 import { incrementRequestMetrics, resolveSlowThresholdMs } from "../modules/observability/request-metrics";
 import {
 	incrementErrorLogCounter,
-	readErrorLogPolicy,
+	readErrorLogPolicyWithNodeFallback,
 	shouldPersistError,
 } from "../modules/observability/error-log-policy";
 
@@ -180,7 +180,9 @@ export async function requestTraceMiddleware(c: AppContext, next: Next) {
 			const decision = shouldPersistError({
 				status,
 				requestId,
-				policy: readErrorLogPolicy(c.env as Record<string, unknown> | null),
+				// DEF-94-01：Node 形态（选定键投影不含 REQUEST_LOG_* 三键）必须值级
+				// 回退 process.env；与 OBS-03 meta 端点共用同一读取函数（口径一致）。
+				policy: readErrorLogPolicyWithNodeFallback(c.env as Record<string, unknown> | null),
 				exempt4xxSampling: c.get("errorLogSamplingExempt") === true,
 				nowMs: Date.now(),
 			});

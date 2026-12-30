@@ -66,6 +66,12 @@ function readPositiveIntEnv(raw: unknown): number | null {
 /**
  * 策略读取：显式传入优先（c.env 注入），否则回退 process.env —— Node 运行时
  * c.env 只拷贝选定 key（与 resolveSlowThresholdMs 共享 helper 模式一致）。
+ *
+ * ⚠️ 回退为**对象级**（envRaw 整体为空才回退 process.env）：仅适用于传入
+ * 完整 env 形态（如测试注入 / 云端全量拷贝）。Node 部署形态
+ * （createNodeWorkerEnv 选定键投影，不含 REQUEST_LOG_* 三键且无兜底展开）
+ * 传入非空 c.env 时本函数不会读 process.env —— 该形态必须改用
+ * {@link readErrorLogPolicyWithNodeFallback} 值级回退（DEF-94-01）。
  */
 export function readErrorLogPolicy(envRaw?: Record<string, unknown> | null): ErrorLogPolicyConfig {
 	const env = envRaw ?? (process.env as unknown as Record<string, unknown>);
@@ -78,6 +84,32 @@ export function readErrorLogPolicy(envRaw?: Record<string, unknown> | null): Err
 			sampleRate4xxPercent ?? ERROR_LOG_4XX_SAMPLE_RATE_DEFAULT_PERCENT,
 		rateLimitPerMin: rateLimitPerMin ?? ERROR_LOG_RATE_LIMIT_PER_MIN_DEFAULT,
 	};
+}
+
+/** 策略三键（与 readErrorLogPolicy 读取项一一对应；node-env 投影清单不含） */
+export const ERROR_LOG_ENV_KEYS = [
+	"REQUEST_LOG_ERROR_ENABLED",
+	"REQUEST_LOG_4XX_SAMPLE_RATE",
+	"REQUEST_LOG_ERROR_RATE_LIMIT_PER_MIN",
+] as const;
+
+/**
+ * Node 部署形态的策略读取（DEF-94-01 修复）：对三键逐键
+ * `c.env?.KEY ?? process.env.KEY` 值级回退（与 resolveSlowThresholdMs 同法），
+ * 再交给 readErrorLogPolicy 解析。node-env.ts 选定键投影清单不扩（维持投影
+ * 语义，避免回归排查其它直读点），因此 Node 形态的 c.env 不含三键时仍能从
+ * process.env 取到部署配置；meta 端点与落库中间件共用本函数，保证两处口径
+ * 一致（禁止一处值级一处对象级）。
+ */
+export function readErrorLogPolicyWithNodeFallback(
+	envRaw?: Record<string, unknown> | null,
+): ErrorLogPolicyConfig {
+	const merged: Record<string, unknown> = {};
+	for (const key of ERROR_LOG_ENV_KEYS) {
+		const value = envRaw?.[key] ?? process.env[key];
+		if (value !== undefined) merged[key] = value;
+	}
+	return readErrorLogPolicy(merged);
 }
 
 /**
